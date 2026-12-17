@@ -437,3 +437,51 @@ body.reading.reader-ui-active:not(.reader-paged):not(.show-bottombar):not(.setti
   inset: auto 7% 10%;
   font-size: clamp(18px, min(6vw, 4vh), 36px);
 }
+
+/* Relative units follow the reader's font size, spacing and theme. */
+#reader :is(h1,h2,h3,h4,h5,h6) {
+  margin: 0;
+  padding: .45em 0 .35em;
+  font-weight: 700;
+  line-height: 1.45;
+  letter-spacing: -.025em;
+  break-after: avoid;
+}
+#reader > :is(h1,h2,h3,h4,h5,h6):first-child { padding-top: 0; }
+#reader h1 { font-size: 1.65em; }
+#reader h2 { font-size: 1.38em; }
+#reader h3 { font-size: 1.2em; }
+#reader h4 { font-size: 1.1em; }
+#reader :is(h5,h6) { font-size: 1em; }
+#reader strong { font-weight: 700; }
+#reader em { font-style: italic; }
+#reader del { text-decoration: line-through; }
+#reader blockquote {
+  margin: 0;
+  padding: .12em 0 .12em .9em;
+  border-left: .15em solid var(--reader-control-accent);
+  min-height: 1.4em;
+}
+#reader hr {
+  width: 38%;
+  height: 1px;
+  margin: 1.1em auto;
+  border: none;
+  background: currentColor;
+  opacity: .42;
+  break-inside: avoid;
+}
+#reader img {
+  display: inline-block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  max-height: 75vh;
+  object-fit: contain;
+  vertical-align: middle;
+  break-inside: avoid;
+  font-size: .9em;
+}
+.reader-page-mode #reader img { max-height: calc(var(--tv-content-height) * .88); }
+.txt-format-guide { margin: .6em 0; font-size: 14px; line-height: 1.6; }
+.txt-format-guide summary { cursor: pointer; padding: .45em 0; }
+.txt-format-guide pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: .8em; background: var(--border); border-radius: 8px; }

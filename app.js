@@ -1846,7 +1846,8 @@
       window.TextviewHome?.hide();
       window.TextviewShelf?.hide();
       applySettings();
-      $('reader').textContent = content.text; // TXT is never interpreted as HTML.
+      if (window.TextviewMarkdown) window.TextviewMarkdown.render($('reader'), content.text);
+      else $('reader').textContent = content.text;
       $('reader').dataset.chapterId = meta.id;
       $('reader').hidden = false;
       $('empty').hidden = true;
@@ -1893,7 +1894,8 @@
       // A restored page can still show an older DOM after another page saved.
       // Reuse normal chapter loading, without writing a replacement TXT record.
       if (editingReader || !db || !readingActive || current?.id !== id || busy || switching || suppressPosition || document.querySelector('dialog[open]')) return;
-      if (typeof content?.text === 'string' && content.text !== $('reader').textContent) await openChapter(id);
+      const source = window.TextviewMarkdown?.modelFor($('reader'))?.source ?? $('reader').textContent;
+      if (typeof content?.text === 'string' && content.text !== source) await openChapter(id);
     } catch (error) { showToast('저장된 본문을 다시 확인하지 못했습니다. ' + explainError(error)); }
     finally { checkingReaderText = false; }
   }

@@ -1,5 +1,5 @@
 'use strict';
-// Layout only: the original article, TXT text node, and stored ratios stay intact.
+// Layout uses visible characters. The editor always receives an original TXT offset.
 (() => {
   const defaults = {
     fontSize: 20, lineHeight: 1.9, padding: 22, verticalPadding: 24,
@@ -70,7 +70,8 @@
       effect: settings.pageEffect, pageEffect: settings.pageEffect,
       settings: { ...settings }, ratio: getRatio(), coverProgress, progress: progress(), pageIndex,
       page: pageIndex + 1, pageNumber: pageIndex + 1, pageCount,
-      pageWidth, pageHeight, transitioning: false, textOffset: anchorOffset,
+      pageWidth, pageHeight, transitioning: false,
+      textOffset: anchorOffset === null ? null : (anchorText?.locate?.(anchorOffset).raw ?? anchorOffset),
       canPrevious: pageIndex > 0, canNext: pageIndex < pageCount - 1
     };
   }
@@ -209,23 +210,30 @@
     if (style.display === 'none' || (!reading && style.visibility === 'hidden')) return 0;
     return Math.max(0, element.getBoundingClientRect().height);
   }
-  function textNode() {
-    return reader?.firstChild?.nodeType === Node.TEXT_NODE ? reader.firstChild : null;
+  function textModel() {
+    return window.TextviewMarkdown?.modelFor(reader) ??
+      (reader?.firstChild?.nodeType === Node.TEXT_NODE ? reader.firstChild : null);
   }
-  function characterPage(node, offset) {
-    if (!node?.length || !pageWidth) return 0;
-    const index = Math.min(node.length - 1, Math.max(0, offset));
-    const range = document.createRange();
-    range.setStart(node, index);
-    range.setEnd(node, index + 1);
-    const rect = Array.from(range.getClientRects()).find(item => item.height > 0);
+  function characterPage(model, offset) {
+    if (!model?.length || !pageWidth) return 0;
+    const at = Math.min(model.length - 1, Math.max(0, offset));
+    const { node, index } = model.locate ? model.locate(at) : { node: model, index: at };
+    let rect;
+    if (node.nodeType === Node.TEXT_NODE) {
+      const range = document.createRange();
+      range.setStart(node, index);
+      range.setEnd(node, index + 1);
+      rect = Array.from(range.getClientRects()).find(item => item.height > 0);
+    } else {
+      rect = node.getBoundingClientRect();
+    }
     if (!rect) return null;
     // Column rects include the stage's current translation, even outside the clip.
     const x = rect.left - clip.getBoundingClientRect().left - stageOffset;
     return 1 + Math.max(0, Math.min(pageCount - 2, Math.floor((x + 1) / pageWidth)));
   }
   function rememberPageStart() {
-    const node = textNode();
+    const node = textModel();
     anchorText = node;
     anchorOffset = null;
     if (!pageIndex || !node?.length) return;
@@ -262,7 +270,7 @@
   function reflow(value) {
     const keep = typeof value === 'number' ? ratio(value) : anchorRatio;
     const preserveCharacter = active && settings.viewMode === 'page' &&
-      anchorText === textNode() && anchorOffset !== null && Math.abs(keep - anchorRatio) < 1e-8;
+      anchorText === textModel() && anchorOffset !== null && Math.abs(keep - anchorRatio) < 1e-8;
     anchorRatio = keep;
     if (reflowFrame) { cancelAnimationFrame(reflowFrame); reflowFrame = 0; }
     if (!ensureElements()) return getState();
@@ -346,7 +354,7 @@
   function setRatio(value, options = {}) {
     const nextRatio = ratio(value);
     const keepCharacter = !options.seek && active && settings.viewMode === 'page' &&
-      anchorText === textNode() && anchorOffset !== null && Math.abs(nextRatio - anchorRatio) < 1e-8;
+      anchorText === textModel() && anchorOffset !== null && Math.abs(nextRatio - anchorRatio) < 1e-8;
     anchorRatio = nextRatio;
     if (!active || !ensureElements()) return getState();
     if (settings.viewMode === 'page') {

@@ -9,7 +9,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="호율 시리즈">
   <meta name="description" content="소설 TXT와 만화 이미지를 기기에 보관하고 인터넷 없이 읽는 호율 시리즈">
-  <meta name="app-version" content="2.17.6">
+  <meta name="app-version" content="2.17.7">
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="apple-touch-icon" sizes="180x180" href="./icons/hoyul-flat-apple-touch.png">
   <link rel="icon" type="image/png" href="./icons/hoyul-flat-192.png">
@@ -32,6 +32,7 @@
   <script src="./episode-title-model.js" defer></script>
   <script src="./episode-titles.js" defer></script>
   <script src="./reader-controls.js" defer></script>
+  <script src="./reader-markdown.js" defer></script>
   <script src="./reader-layout.js" defer></script>
   <script src="./nas-ui.js" defer></script>
   <script src="./comic-store.js" defer></script>
@@ -214,6 +215,18 @@
         <p class="small">.txt 확장자는 자동으로 붙습니다. 기존 같은 이름의 TXT는 덮어쓰지 않습니다.</p>
         <label for="newTXTBody">본문</label>
         <textarea id="newTXTBody" rows="10" placeholder="새 TXT의 내용을 입력하세요. 빈 본문도 저장할 수 있습니다." spellcheck="false"></textarea>
+        <details class="txt-format-guide">
+          <summary>마크다운 사용법</summary>
+          <p>읽기 화면에만 서식이 적용됩니다. 편집할 때는 기호까지 그대로 보입니다.</p>
+          <pre># 큰 제목
+## 회차 제목
+### 소제목
+**굵게**  *기울임*  ~~취소선~~
+&gt; 인용문
+---
+![삽화](https://example.com/image.jpg)</pre>
+          <p>외부 이미지는 읽을 때 해당 주소에서 불러옵니다. 기호 앞에 &#92;를 붙이면 그대로 표시됩니다.</p>
+        </details>
         <p id="newTXTError" class="small" role="status" aria-live="polite"></p>
       </div>
       <div class="dialog-actions"><button id="newTXTCancel" type="button">취소</button><button id="newTXTSave" class="primary" type="submit">저장하고 열기</button></div>
@@ -256,7 +269,7 @@
     editor.id = 'readerEditor';
     editor.hidden = true;
     editor.setAttribute('aria-labelledby', 'editTitle');
-    editor.innerHTML = '<header class="reader-editor-header"><button id="editCancel" type="button">취소</button><div class="reader-editor-heading"><h2 id="editTitle">본문 편집</h2><p id="editMeta"></p></div><button id="editSave" type="button">저장</button></header><div class="reader-editor-tools"><button id="editSelectAll" type="button" disabled>현재 본문 전체 선택</button><span class="reader-editor-tools-note">붙여넣기 후 저장</span></div><textarea id="editText" spellcheck="false" autocapitalize="off" autocorrect="off" autocomplete="off" aria-label="현재 TXT 본문"></textarea><p id="editError" role="status"></p>';
+    editor.innerHTML = '<header class="reader-editor-header"><button id="editCancel" type="button">취소</button><div class="reader-editor-heading"><h2 id="editTitle">본문 편집</h2><p id="editMeta"></p></div><button id="editSave" type="button">저장</button></header><div class="reader-editor-tools"><button id="editSelectAll" type="button" disabled>현재 본문 전체 선택</button><span class="reader-editor-tools-note">읽기 화면에서 마크다운 적용</span></div><textarea id="editText" spellcheck="false" autocapitalize="off" autocorrect="off" autocomplete="off" aria-label="현재 TXT 본문"></textarea><p id="editError" role="status"></p>';
     readerShell.appendChild(editor);
     function reading() { return !reader.hidden; }
     function modalOpen() { return !editor.hidden || closing || !!document.querySelector('dialog[open]'); }
