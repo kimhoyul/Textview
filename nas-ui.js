@@ -65,6 +65,7 @@
       <div class="nas-login-footer" aria-hidden="true">호율 시리즈</div>
     </section>
     <section class="nas-browser" id="nasBrowserView" aria-label="NAS 폴더와 TXT 파일" hidden>
+      <p id="nasTitleProgress" class="nas-title-progress" role="status" hidden></p>
       <h2 id="nasFolderTitle" class="nas-visually-hidden">공유 폴더</h2>
       <div class="nas-list-controls" hidden><button type="button" class="nas-parent-button" data-nas-action="up" id="nasUpButton" hidden>${icon('up')}<span>상위 폴더</span></button><label class="nas-select-all" id="nasSelectAllLabel" hidden><input type="checkbox" id="nasSelectAll"><span>TXT 전체 선택</span></label><span class="nas-list-count" id="nasListCount"></span></div>
       <p class="nas-loading" id="nasListLoading" role="status" hidden>폴더를 불러오는 중…</p><div class="nas-file-list" id="nasFileList"></div>
@@ -103,6 +104,7 @@
   let entries = [];
   let total = 0;
   let nextOffset = 0;
+  let folderSnapshot = null;
   let savedScroll = 0;
   let previousThemeColor = null;
   let otpRequired = false;
@@ -122,6 +124,9 @@
   let transferWasActive = false;
   let approvalCountdownTimer = 0;
   let nameSyncHealth = null;
+  // Unlike a foreground operation, this job belongs to the authenticated
+  // connection, not the current directory, view sequence or activeController.
+  let nameSync = null;
   let missingUploadHealth = null;
   let idleTimer = 0;
   let pendingConnected = false;
@@ -206,6 +211,7 @@
     if (clearUsername) $('nasUsername').value = '';
   }
   function resetSession() {
+    cancelNameSync();
     clearApproval();
     sessionToken = csrfToken = '';
     authenticated = false;
@@ -218,11 +224,15 @@
     currentPath = '/';
     entries = [];
     total = nextOffset = 0;
+    folderSnapshot = null;
     selected.clear();
     otpRequired = false;
     clearSecrets();
   }
   function applySession(data) {
+    if (nameSync && (data.authenticated === false ||
+        (data.sessionToken && data.sessionToken !== sessionToken) ||
+        (data.csrfToken && data.csrfToken !== csrfToken))) cancelNameSync();
     if (typeof data.sessionToken === 'string' && data.sessionToken) sessionToken = data.sessionToken;
     if (typeof data.csrfToken === 'string' && data.csrfToken) csrfToken = data.csrfToken;
     if (typeof data.authenticated === 'boolean') authenticated = data.authenticated;
@@ -397,7 +407,8 @@
       } catch (error) { if (error instanceof NASError) throw error; throw failure('NAS_UNREACHABLE'); }
       if (data?.ok !== true) throw failure(data?.error?.code || 'INVALID_REQUEST', typeof data?.error?.message === 'string' ? data.error.message : undefined);
       if (options.binary) throw failure('INVALID_REQUEST');
-      if (requestGeneration === sequence && !controller.signal.aborted && !parentSignal?.aborted) refreshSessionExpiry(data.expiresIn);
+      if ((requestGeneration === sequence || (options.nameJob && options.nameJob === nameSync)) &&
+          !controller.signal.aborted && !parentSignal?.aborted) refreshSessionExpiry(data.expiresIn);
       return data;
     } catch (error) {
       if (error instanceof NASError) throw error;
@@ -783,6 +794,14 @@
     updateView();
   }
 
+  // Use the original path as a stable key. Renaming can change NAS sort order
+  // between pages, but should never skip a file or mount a whole book at once.
+  function snapshotPage(snapshot, path, offset) {
+    const { keys, listed } = snapshot;
+    const page = keys.slice(offset, offset + PAGE_LIMIT).map(key => listed.get(key));
+    return { path, offset, entries: page, total: keys.length, nextOffset: offset + page.length };
+  }
+
   async function loadDirectory(path, append = false) {
     if (busy === 'select-all' || busy === 'list') cancelListOperation(false);
     if (!visible || !authenticated || busy) return;
@@ -792,7 +811,10 @@
     const operation = beginOperation('list');
     let loaded = false;
     try {
-      const data = await fileRequest('list', { path, offset, limit: PAGE_LIMIT }, { signal: operation.controller.signal });
+      const scan = append ? folderSnapshot : nameSync?.folder === path ? nameSync.snapshot : null;
+      const data = scan
+        ? snapshotPage(scan, path, offset)
+        : await fileRequest('list', { path, offset, limit: PAGE_LIMIT }, { signal: operation.controller.signal });
       if (operation.generation !== sequence || operation.controller.signal.aborted) return;
       const page = directoryPage(data, path, offset);
       const combined = append ? [...entries, ...page.entries] : page.entries;
@@ -800,6 +822,7 @@
       currentPath = path;
       total = page.total;
       nextOffset = page.nextOffset;
+      folderSnapshot = nextOffset < total ? scan : null;
       if (!append) {
         searchQuery = '';
         selectionMode = false;
@@ -823,7 +846,7 @@
   function canSyncSharedCovers() { return canSyncEpisodeNames(); }
 
   // Folder navigation may run while a background TXT upload is in flight.
-  // Login, logout, downloads and rename operations remain exclusive.
+  // The library serializes automatic TXT uploads and title updates.
   function canUploadMissingTXT() {
     return authenticated && !!sessionToken && !!csrfToken && !importInProgress &&
       (!busy || busy === 'list') && (!sessionExpiresAt || Date.now() < sessionExpiresAt) &&
@@ -1049,12 +1072,20 @@
     return pending;
   }
   function cancelNameSync() {
-    if (busy !== 'name-sync') return;
-    ++sequence;
-    activeController?.abort();
-    activeController = null;
-    busy = '';
-    updateView();
+    if (!nameSync) return;
+    const job = nameSync;
+    nameSync = null;
+    job.controller.abort();
+    job.resume?.();
+    $('nasTitleProgress').hidden = true;
+  }
+
+  function resumeNameSync() {
+    if (!busy && nameSync?.resume) {
+      const resume = nameSync.resume;
+      nameSync.resume = null;
+      resume();
+    }
   }
 
   function directChild(path, folder) {
@@ -1079,18 +1110,18 @@
         method: 'GET', credentials: 'omit', cache: 'no-store', redirect: 'error', signal: controller.signal,
       });
       const data = await response.json();
-      if (operation.generation !== sequence || signal.aborted || selectedEndpoint !== endpoint) throw failure('CANCELLED');
+      if (operation !== nameSync || signal.aborted || selectedEndpoint !== endpoint) throw failure('CANCELLED');
       const available = response.ok && data?.ok === true && data.episodeRename === true;
       nameSyncHealth = { endpoint, available, providers: Array.isArray(data.episodeProviders) ? data.episodeProviders : [], time: Date.now() };
       return supports(nameSyncHealth);
     } catch (error) {
-      if (signal.aborted || operation.generation !== sequence) throw failure('CANCELLED');
+      if (signal.aborted || operation !== nameSync) throw failure('CANCELLED');
       if (error instanceof NASError) throw error;
       throw failure('NETWORK_ERROR');
     } finally { clearTimeout(timer); signal.removeEventListener('abort', abort); }
   }
 
-  function remapSyncedEntries(results, folder) {
+  function remapSyncedEntries(results, folder, listed) {
     const mappings = new Map(results.filter(item => ['renamed', 'unchanged'].includes(item.status) &&
       directChild(item.oldPath, folder) && directChild(item.newPath, folder)).map(item => [item.oldPath, item.newPath]));
     if (!mappings.size) return;
@@ -1098,16 +1129,34 @@
       const path = mappings.get(entry.path);
       return path ? { ...entry, path, name: basename(path) } : entry;
     };
-    entries = sortEntries(new Map(entries.map(remap).map(entry => [entry.path, entry])).values());
+    for (const [oldPath, newPath] of mappings) {
+      const entry = listed.get(oldPath);
+      if (!entry || oldPath === newPath) continue;
+      listed.set(oldPath, remap(entry));
+    }
+    if (currentPath !== folder) return;
+    entries = entries.map(remap);
     const selection = [...selected.values()].map(remap);
     selected.clear();
     selection.forEach(entry => selected.set(entry.path, entry));
-    if (currentPath === folder) renderDirectory();
+    if (!visible) return;
+    // Keep rows, scroll and keyboard focus stable while the user is browsing.
+    if (searchQuery.trim()) { renderDirectory(); return; }
+    for (const row of $('nasFileList').querySelectorAll('.nas-txt-row')) {
+      const input = row.querySelector('[data-nas-file]');
+      const path = mappings.get(input ? input.dataset.nasFile : row.dataset.nasFilePath);
+      if (!path) continue;
+      if (input) {
+        input.dataset.nasFile = path;
+        input.setAttribute('aria-label', basename(path) + ' 선택');
+      } else row.dataset.nasFilePath = path;
+      row.querySelector('.nas-file-name').textContent = basename(path);
+    }
   }
 
-  async function syncEpisodeNames({ folder, productId, title, author, pages, provider = 'series' } = {}) {
+  async function syncEpisodeNames({ folder, productId, title, author, pages, provider = 'series', isValid } = {}) {
     const summary = { renamed: 0, unchanged: 0, skipped: 0, conflicts: 0, results: [] };
-    if (!canSyncEpisodeNames()) return null;
+    if (nameSync || !canSyncEpisodeNames()) return null;
     const model = window.TextviewEpisodeTitleModel;
     const safeText = (value, empty = false) => typeof value === 'string' && (empty || !!value.trim()) && [...value].length <= 300 && !/[\u0000-\u001f\u007f]/.test(value);
     if (!model?.numberFor || typeof folder !== 'string' || folder === '/' || !folder.startsWith('/') || folder.endsWith('/') ||
@@ -1116,26 +1165,40 @@
         pages.some(page => !Number.isSafeInteger(page) || page < 1 || page > 334)) return { ...summary, error: 'INVALID_REQUEST' };
     const knownPages = new Set(pages);
     if (!knownPages.size) return summary;
-    const operation = beginOperation('name-sync');
-    const syncMessage = (text, kind = '') => {
-      if (visible && authenticated && operation.generation === sequence) message(text, kind);
+    const operation = { controller: new AbortController(), folder, snapshot: null, resume: null, writing: null };
+    nameSync = operation;
+    const options = { signal: operation.controller.signal, nameJob: operation };
+    const syncMessage = text => {
+      if (nameSync !== operation) return;
+      $('nasTitleProgress').textContent = text + ' · ' + title;
+      $('nasTitleProgress').hidden = false;
     };
-    syncMessage('회차 제목을 NAS 파일 이름에 반영하는 중…');
+    syncMessage('회차 제목 확인 중');
     const check = () => {
-      if (operation.generation !== sequence || operation.controller.signal.aborted || !authenticated || window.navigator?.onLine === false) throw failure('CANCELLED');
+      if (operation !== nameSync || options.signal.aborted || !authenticated ||
+          window.navigator?.onLine === false) throw failure('CANCELLED');
     };
+    // A user-initiated request gets the next turn. Never interrupt a write
+    // mid-batch to navigate, since the server may already have renamed files.
+    async function waitForTurn() {
+      check();
+      while (busy) {
+        await new Promise(resolve => { operation.resume = resolve; });
+        check();
+      }
+      if (isValid && !isValid()) throw failure('CANCELLED');
+    }
     try {
       if (!await supportsNameSync(operation, provider)) {
-        syncMessage('NAS 연결 파일을 업데이트한 뒤 다시 연결해 주세요.', 'error');
         return { ...summary, unsupported: true };
       }
       const candidates = new Map();
       const listed = new Map();
       let cursor = 0, directoryTotal = 1, pageCount = 0;
       while (cursor < directoryTotal) {
-        check();
+        await waitForTurn();
         if (++pageCount > NAME_SYNC_MAX_ENTRIES / PAGE_LIMIT) throw failure('INVALID_REQUEST');
-        const data = await request('list', { path: folder, offset: cursor, limit: PAGE_LIMIT }, { signal: operation.controller.signal });
+        const data = await request('list', { path: folder, offset: cursor, limit: PAGE_LIMIT }, options);
         check();
         const page = directoryPage(data, folder, cursor);
         if (page.total > NAME_SYNC_MAX_ENTRIES) throw failure('INVALID_REQUEST');
@@ -1145,15 +1208,17 @@
         }
         cursor = page.nextOffset;
         directoryTotal = page.total;
-        syncMessage(`회차 제목 반영 준비 중 · 파일 목록 ${Math.min(cursor, directoryTotal)} / ${directoryTotal}`);
+        syncMessage(`파일 목록 확인 중 · ${Math.min(cursor, directoryTotal)} / ${directoryTotal}`);
       }
-      if (currentPath === folder) {
-        // Renames change the server sort order. Keep the complete scanned list,
-        // so a later “more” request cannot skip files at an old numeric offset.
-        entries = sortEntries(listed.values());
-        total = directoryTotal;
-        nextOffset = cursor;
-        renderDirectory();
+      await waitForTurn();
+      operation.snapshot = { listed, keys: [...listed.keys()] };
+      if (currentPath === folder && nextOffset < total) {
+        const shown = new Set(entries.map(entry => entry.path));
+        const remaining = operation.snapshot.keys.filter(key => !shown.has(key));
+        folderSnapshot = remaining.length ? { listed, keys: [...shown, ...remaining] } : null;
+        nextOffset = shown.size;
+        total = shown.size + remaining.length;
+        if (visible) updateControls();
       }
       const byNumber = new Map();
       for (const entry of candidates.values()) {
@@ -1179,14 +1244,15 @@
       const candidateCount = [...groups.values()].reduce((sum, items) => sum + items.length, 0);
       let processed = 0;
       for (const [page, items] of groups) {
-        check();
-        syncMessage(`회차 제목을 NAS 파일 이름에 반영하는 중 · ${processed} / ${candidateCount}`);
+        await waitForTurn();
+        syncMessage(`회차 제목 반영 중 · ${processed} / ${candidateCount}`);
         const allowed = new Map(items.map(item => [item.entry.path, item.number]));
         // A write is sent once. A lost response is reconciled by a later folder scan.
-        const data = await request('sync_episode_names', {
+        operation.writing = request('sync_episode_names', {
           folder, paths: [...allowed.keys()], productId, page, expectedTitle: title, expectedAuthor: author,
           ...(provider === 'series' ? {} : { provider }),
-        }, { signal: operation.controller.signal });
+        }, options);
+        const data = await operation.writing;
         check();
         if ((data.provider === undefined ? 'series' : data.provider) !== provider || data.folder !== folder || data.productId !== productId || data.page !== page || !Array.isArray(data.results) || data.results.length > items.length) throw failure('INVALID_REQUEST');
         const seen = new Set();
@@ -1206,18 +1272,21 @@
         }
         summary.skipped += items.length - seen.size;
         summary.results.push(...accepted);
-        remapSyncedEntries(accepted, folder);
+        remapSyncedEntries(accepted, folder, listed);
+        operation.writing = null;
         processed += items.length;
       }
-      syncMessage(summary.skipped
-        ? `NAS 파일 ${summary.renamed}개 이름을 반영했습니다. 중복 또는 확인이 필요한 파일은 유지했습니다.`
-        : summary.renamed ? `NAS 파일 ${summary.renamed}개 이름을 반영했습니다.` : 'NAS 파일 이름을 확인했습니다.', summary.skipped ? '' : 'success');
       return summary;
     } catch (error) {
-      if (error?.code === 'SESSION_EXPIRED') resetSession();
-      if (!isCancelled(error)) syncMessage('NAS 파일 이름을 반영하지 못했습니다. 다시 연결하면 재시도합니다.' + (summary.renamed ? ` ${summary.renamed}개 파일 이름은 반영했습니다.` : ''), 'error');
+      if (operation !== nameSync) return { ...summary, cancelled: true };
+      if (error?.code === 'SESSION_EXPIRED') { resetSession(); updateView(); }
       return { ...summary, error: error?.code || 'NETWORK_ERROR', cancelled: isCancelled(error) };
-    } finally { finishOperation(operation); }
+    } finally {
+      if (nameSync === operation) {
+        nameSync = null;
+        $('nasTitleProgress').hidden = true;
+      }
+    }
   }
 
   function element(tag, className, text) {
@@ -1306,7 +1375,8 @@
     try {
       while (cursor < directoryTotal) {
         $('nasListLoading').textContent = `전체 선택 목록 확인 중 · ${cursor} / ${directoryTotal}`;
-        const data = await fileRequest('list', { path, offset: cursor, limit: PAGE_LIMIT }, { signal: operation.controller.signal });
+        const data = folderSnapshot ? snapshotPage(folderSnapshot, path, cursor)
+          : await fileRequest('list', { path, offset: cursor, limit: PAGE_LIMIT }, { signal: operation.controller.signal });
         if (operation.generation !== sequence || operation.controller.signal.aborted || !visible || !authenticated || currentPath !== path) return;
         const page = directoryPage(data, path, cursor);
         page.entries.forEach(entry => candidates.set(entry.path, entry));
@@ -1315,6 +1385,7 @@
       }
       // Keep the original selection until every page succeeds; cancellation is atomic.
       entries = sortEntries(candidates.values());
+      folderSnapshot = null;
       total = directoryTotal;
       nextOffset = cursor;
       entries.filter(entry => eligible(entry) && (!query || entry.name.toLocaleLowerCase().includes(query)))
@@ -1396,7 +1467,7 @@
       button.tabIndex = checked ? -1 : 0;
     });
     $('nasApprovalCancel').disabled = !approvalPending;
-    $('nasLogout').disabled = locked && !selectingAll && busy !== 'name-sync';
+    $('nasLogout').disabled = locked && !selectingAll;
     $('nasBookName').disabled = locked;
     $('nasDownloadButton').disabled = !ready || !authenticated || locked || !selected.size || !$('nasBookName').value.trim();
     $('nasDownloadButton').querySelector('span').textContent = busy === 'download' ? '가져오는 중…' : '보관함에 추가';
@@ -1446,6 +1517,7 @@
   }
 
   function updateView() {
+    resumeNameSync();
     if (transferWasActive && busy !== 'download') {
       importSheetOpen = false;
       selectionMode = selected.size > 0;
@@ -1499,7 +1571,7 @@
     if (typeof api.actions.importDownloaded !== 'function') { message('보관함을 준비하지 못했습니다. 앱을 다시 열어 주세요.', 'error'); return; }
     const bookName = $('nasBookName').value.trim();
     if (!bookName) { $('nasBookName').focus(); return; }
-    const files = [...selected.values()];
+    const pendingWrite = nameSync?.folder === currentPath ? nameSync.writing : null;
     const origin = { endpoint, folder: currentPath };
     const controller = new AbortController();
     downloadController = controller;
@@ -1507,7 +1579,7 @@
     importInProgress = false;
     message();
     $('nasTransferProgress').hidden = false;
-    $('nasDownloadProgress').max = files.length;
+    $('nasDownloadProgress').max = selected.size;
     $('nasDownloadProgress').value = 0;
     const result = { added: 0, skipped: 0, failed: 0 };
     const coverWarnings = new Set();
@@ -1517,6 +1589,13 @@
     let downloadError = null;
     updateView();
     try {
+      if (pendingWrite) {
+        $('nasTransferStatus').textContent = '변경된 파일 이름 확인 중…';
+        await pendingWrite;
+        if (controller.signal.aborted || !authenticated) throw failure('CANCELLED');
+      }
+      // Selection paths now reflect the result of the last rename batch.
+      const files = [...selected.values()];
       for (let index = 0; index < files.length; index++) {
         if (controller.signal.aborted) throw failure('CANCELLED');
         const entry = files[index];
@@ -1572,7 +1651,6 @@
 
   async function logout() {
     if (busy === 'select-all') cancelListOperation(false);
-    if (busy === 'name-sync') cancelNameSync();
     if (busy) return;
     const operation = beginOperation('logout');
     const pending = sessionToken && csrfToken ? request('logout', {}, { signal: operation.controller.signal }) : Promise.resolve();
@@ -1616,6 +1694,7 @@
     void connect();
   }
   function hide() {
+    const leavingRequest = !!busy;
     if (visible) savedScroll = window.scrollY;
     if (approvalPending) void cancelApproval(false);
     visible = false;
@@ -1626,6 +1705,8 @@
     bootstrapPromise = null;
     downloadController?.abort();
     if (!downloadController) busy = '';
+    resumeNameSync();
+    if (leavingRequest || idleTimer || pendingConnected) scheduleIdle();
     clearSecrets();
     importSheetOpen = false;
     locationMenuOpen = false;
@@ -1642,7 +1723,6 @@
     if (!['http:', 'https:'].includes(url.protocol) || !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) || url.username || url.password || url.search || url.hash) {
       throw new Error('로컬 테스트 주소만 사용할 수 있습니다.');
     }
-    if (busy === 'name-sync') cancelNameSync();
     if (busy) throw new Error('진행 중인 요청을 먼저 끝내 주세요.');
     endpoint = url.href;
     nameSyncHealth = null;

@@ -218,6 +218,15 @@ body.nas-visible > #bookshelfScreen { display: none !important; }
 .nas-search input:focus-visible { outline-offset: -3px; }
 .nas-screen #nasSearchClear { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; flex: 0 0 44px; margin-right: -10px; color: #9b9ba3; }
 .nas-screen #nasSearchClear svg { width: 19px; height: 19px; }
+.nas-screen .nas-title-progress {
+  margin: 0 20px 8px;
+  color: var(--nas-accent, #c5a4f3);
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
 .nas-browser { padding: 8px 0 calc(114px + env(safe-area-inset-bottom)); }
 .nas-screen .nas-breadcrumbs { display: none; }
 .nas-screen .nas-file-row { position: relative; display: flex; align-items: center; gap: 20px; width: 100%; min-height: 80px; margin: 0; padding: 12px max(16px, env(safe-area-inset-right)) 12px max(16px, env(safe-area-inset-left)); border: 0; border-radius: 0; background: transparent; color: var(--nas-text); text-align: left; }

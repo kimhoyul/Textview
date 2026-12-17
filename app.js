@@ -62,6 +62,10 @@
   let homeError = '';
   let settings = { ...DEFAULTS };
   let busy = false;
+  const libraryWaiters = new Set();
+  async function waitForLibrary() {
+    while (busy && db) await new Promise(resolve => libraryWaiters.add(resolve));
+  }
   let switching = false;
   let suppressPosition = false;
   let positionTimer;
@@ -248,6 +252,10 @@
   function closeDialog(id) { $(id).close(); }
   function setBusy(value) {
     busy = value;
+    if (!busy) {
+      libraryWaiters.forEach(resolve => resolve());
+      libraryWaiters.clear();
+    }
     for (const id of ['openBtn', 'emptyImportBtn', 'chaptersBtn', 'exportBtn', 'restoreBtn', 'pickFilesBtn', 'deleteBookBtn', 'addToBookBtn', 'newTXTInBookBtn', 'newTXTFromImportBtn', 'newTXTSave', 'newTXTCancel', 'newTXTCloseTop', 'renameBookBtn', 'renameBookSave', 'renameBookCancel']) {
       $(id).disabled = busy || !db;
     }
@@ -302,6 +310,13 @@
     return number && !model?.descriptiveTitle(name) ? `${number}화` : name;
   }
 
+  function updateTitleStatus(book, patch) {
+    episodeTitleStatus.set(book, patch);
+    if (detailActive && detailBookName === book) {
+      window.TextviewBookDetail?.updateTitleSync(book, { ...patch, online: navigator.onLine });
+    }
+  }
+
   async function updateEpisodeTitles(book, force = false) {
     if (!db || busy || episodeTitleJobs.has(book) || !window.TextviewEpisodeTitles || !window.TextviewEpisodeTitleModel) return;
     if (!force && Date.now() < (episodeTitleRetryAfter.get(book) || 0)) return;
@@ -327,10 +342,10 @@
     const generation = episodeTitleGeneration.get(book) || 0;
     const sourceIdentity = JSON.stringify(coverCredits(storedCover(book)));
     episodeTitleJobs.set(book, job);
-    const valid = () => !!db && !busy && inBook(book).length && episodeTitleJobs.get(book) === job && (episodeTitleGeneration.get(book) || 0) === generation
+    const valid = () => !!db && chapters.some(item => item.book === book) && episodeTitleJobs.get(book) === job && (episodeTitleGeneration.get(book) || 0) === generation
       && JSON.stringify(coverCredits(storedCover(book))) === sourceIdentity;
-    const status = patch => { if (valid()) { episodeTitleStatus.set(book, patch); renderBookDetail(); } };
-    status({ loading: true, message: '회차 제목을 불러오는 중…' });
+    const status = patch => { if (valid()) updateTitleStatus(book, patch); };
+    status({ loading: true, message: '회차 제목을 불러오는 중… 다른 화면으로 이동해도 계속됩니다.' });
     let added = 0;
     try {
       const target = cached || await window.TextviewEpisodeTitles.resolveBook(model);
@@ -342,6 +357,8 @@
       const checkedPages = new Set(fresh && !force ? cached?.pages || [] : []);
       let completed = 0;
       for (const page of pages) {
+        await waitForLibrary();
+        if (!valid()) return;
         const result = await window.TextviewEpisodeTitles.getPage(target.productId, page, provider);
         if (!valid()) return;
         if ((result.provider === undefined ? 'series' : result.provider) !== provider || !window.TextviewEpisodeTitleModel.sameEpisodeTitle(result.title, book, provider) ||
@@ -353,17 +370,21 @@
           author: result.author, episodes: [...titles].map(([number, title]) => ({ number, title })), pages: [...checkedPages], checkedAt: completed + 1 === pages.length ? Date.now() : 0 });
         if (!value) throw new Error('회차 제목 정보를 확인하지 못했습니다.');
         const record = { key: 'episode-titles:' + book, value, updatedAt: Date.now() };
+        // Imports and book changes get priority. Re-check identity after each
+        // wait so deleting or replacing a work never revives stale metadata.
+        await waitForLibrary();
         if (!valid()) return;
         await dbRequest('state', 'put', record);
         if (!valid()) return;
         memoryState.set(record.key, record);
         added = numbers.filter(number => titles.has(number)).length;
         status({ loading: true, message: `회차 제목 ${++completed} / ${pages.length} 확인 중…` });
-        renderHome();
-        renderChapterList();
-        if (current?.book === book) {
-          renderReaderUI();
-          if (readingActive) document.title = displayChapterTitle(current, true) + ' · 호율 시리즈';
+        if (readingActive && !editingReader && current?.book === book) {
+          const title = displayChapterTitle(current, true) + ' · 호율 시리즈';
+          if (document.title !== title) {
+            document.title = title;
+            renderReaderUI();
+          }
         }
       }
       episodeTitleRetryAfter.delete(book);
@@ -378,7 +399,11 @@
     } finally {
       if (episodeTitleJobs.get(book) === job) {
         episodeTitleJobs.delete(book);
-        if (episodeTitleStatus.get(book)?.loading) { episodeTitleStatus.set(book, {}); renderBookDetail(); }
+        if (episodeTitleStatus.get(book)?.loading) updateTitleStatus(book, {});
+        // Refresh the visible catalog once, not once per 30-episode response.
+        if (detailActive && detailBookName === book) renderBookDetail();
+        else if (!readingActive && !nasActive && !detailActive && !busy) renderHome();
+        if ($('libraryDialog').open && $('bookSelect').value === book) renderChapterList();
       }
       queueNASNameSync(book);
     }
@@ -598,13 +623,19 @@
   }
 
   function queueNASNameSync(book) {
-    if (!db || !inBook(book).length || !nasOrigin(book) || !episodeInfo(book)) return;
+    if (!db || !chapters.some(item => item.book === book)) return;
+    const origin = nasOrigin(book), info = episodeInfo(book);
+    if (!origin || !info) return;
+    if (origin.syncedKey === nasNamesKey(book, info)) {
+      pendingNASNames.delete(book);
+      return;
+    }
     pendingNASNames.add(book);
     if (nasNameSyncRunning) nasNameSyncWake = true;
-    if (!nasNameSyncRunning && !window.TextviewNAS?.canSyncEpisodeNames?.() && nasOrigin(book).syncedKey !== nasNamesKey(book, episodeInfo(book))) {
+    if (!nasNameSyncRunning && !window.TextviewNAS?.canSyncEpisodeNames?.()) {
       const previous = episodeTitleStatus.get(book) || {};
       const nasMessage = 'NAS에 연결하면 파일 이름에도 반영합니다.';
-      if (previous.nasMessage !== nasMessage) { episodeTitleStatus.set(book, { ...previous, nasMessage }); renderBookDetail(); }
+      if (previous.nasMessage !== nasMessage) updateTitleStatus(book, { ...previous, nasMessage });
     }
     void drainNASNameSync();
   }
@@ -612,6 +643,7 @@
   async function drainNASNameSync() {
     const nas = window.TextviewNAS;
     if (nasNameSyncRunning || !db || busy || !navigator.onLine || !nas?.canSyncEpisodeNames?.()) return;
+    if (nasUploadRunning) { nasNameSyncWake = true; return; }
     nasNameSyncRunning = true;
     try {
       for (const book of [...pendingNASNames]) {
@@ -624,28 +656,32 @@
         const key = nasNamesKey(book, info);
         if (origin.syncedKey === key) { pendingNASNames.delete(book); continue; }
         const generation = episodeTitleGeneration.get(book) || 0;
-        const valid = () => !!db && inBook(book).length && nasOrigin(book) === origin && (episodeTitleGeneration.get(book) || 0) === generation && episodeInfo(book) && nasNamesKey(book, episodeInfo(book)) === key;
-        const status = text => { if (valid()) { episodeTitleStatus.set(book, { ...episodeTitleStatus.get(book), nasMessage: text }); renderBookDetail(); } };
-        status('NAS 파일 이름에 회차 제목을 반영하는 중…');
+        const valid = () => !!db && chapters.some(item => item.book === book) && nasOrigin(book) === origin && (episodeTitleGeneration.get(book) || 0) === generation && episodeInfo(book) && nasNamesKey(book, episodeInfo(book)) === key;
+        const status = text => { if (valid()) updateTitleStatus(book, { ...episodeTitleStatus.get(book), nasMessage: text }); };
+        status('NAS 파일 이름에 회차 제목을 반영하는 중… 다른 화면으로 이동해도 계속됩니다.');
         try {
-          const result = await nas.syncEpisodeNames({ folder: origin.folder, provider: info.provider || 'series', productId: info.productId, title: info.title, author: info.author, pages });
+          const result = await nas.syncEpisodeNames({ folder: origin.folder, provider: info.provider || 'series', productId: info.productId, title: info.title, author: info.author, pages, isValid: valid });
           if (!valid()) continue;
-          if (!result) { status('NAS 로그인 후 파일 이름에 반영합니다.'); break; }
-          if (result.unsupported || result.error || result.cancelled) throw new Error(result.unsupported ? 'NAS 연결 파일을 업데이트한 뒤 다시 연결해 주세요.' : result.error === 'SESSION_EXPIRED' ? 'NAS 로그인 후 파일 이름에 반영합니다.' : 'NAS 파일 이름을 반영하지 못했습니다. 다시 연결하면 재시도합니다.');
+          if (!result || result.cancelled || result.error === 'SESSION_EXPIRED') {
+            status('NAS에 다시 연결하면 남은 파일 이름을 반영합니다.');
+            break;
+          }
+          if (result.unsupported || result.error) throw new Error(result.unsupported ? 'NAS 연결 파일을 업데이트한 뒤 다시 연결해 주세요.' : 'NAS 파일 이름을 반영하지 못했습니다. 다시 연결하면 재시도합니다.');
           if (result.conflicts || result.skipped) {
             status(`NAS 파일 ${result.renamed || 0}개 이름 반영 · 중복 또는 확인이 필요한 파일은 유지했습니다.`);
             nasNameRetryAfter.set(book, Date.now() + 5 * 60 * 1000);
             continue;
           }
+          await waitForLibrary();
+          if (!valid()) continue;
           const record = { key: 'nas-origin:' + book, value: { ...origin, syncedKey: key }, updatedAt: Date.now() };
           await dbRequest('state', 'put', record);
           if (!valid()) continue;
           memoryState.set(record.key, record);
           pendingNASNames.delete(book);
           nasNameRetryAfter.delete(book);
-          episodeTitleStatus.set(book, { ...episodeTitleStatus.get(book), nasMessage: result.renamed ? `NAS 파일 ${result.renamed}개 이름을 반영했습니다.` : 'NAS 파일 이름에 회차 제목이 반영되어 있습니다.' });
-          renderBookDetail();
-          if (result.renamed) showToast(`${book} · NAS 파일 ${result.renamed}개 이름을 반영했습니다.`);
+          updateTitleStatus(book, { ...episodeTitleStatus.get(book), nasMessage: result.renamed ? `NAS 파일 ${result.renamed}개 이름을 반영했습니다.` : 'NAS 파일 이름에 회차 제목이 반영되어 있습니다.' });
+          if (result.renamed && !readingActive) showToast(`${book} · NAS 파일 ${result.renamed}개 이름을 반영했습니다.`);
         } catch (error) {
           if (valid()) { nasNameRetryAfter.set(book, Date.now() + 5 * 60 * 1000); status(explainError(error)); }
         }
@@ -740,8 +776,7 @@
           nasOrigin(book)?.folder === origin.folder && (episodeTitleGeneration.get(book) || 0) === generation;
         const update = (text) => {
           if (!valid()) return;
-          episodeTitleStatus.set(book, { ...episodeTitleStatus.get(book), uploadMessage: text });
-          renderBookDetail();
+          updateTitleStatus(book, { ...episodeTitleStatus.get(book), uploadMessage: text });
         };
         let uploaded = 0, skipped = 0;
         try {
@@ -812,6 +847,7 @@
       }
     } finally {
       nasUploadRunning = false;
+      if (nasNameSyncWake) { nasNameSyncWake = false; void drainNASNameSync(); }
       if (nasUploadWake) {
         nasUploadWake = false;
         queueMicrotask(() => { void drainNASMissingUpload(); });

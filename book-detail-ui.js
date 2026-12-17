@@ -94,7 +94,7 @@
   let previousThemeColor = null;
   let headerFrame = 0;
   let newBookPending = false;
-  const api = { actions: {}, render, show, hide };
+  const api = { actions: {}, render, show, hide, updateTitleSync };
   window.TextviewBookDetail = api;
 
   function element(tag, className, text) {
@@ -242,6 +242,12 @@
       newBookPending = false;
     }
     measureHeader();
+  }
+
+  function updateTitleSync(book, titleSync) {
+    if (state.book?.name !== book) return;
+    state.titleSync = titleSync;
+    renderTitleSync();
   }
 
   function renderTitleSync() {
