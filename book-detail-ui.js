@@ -33,7 +33,10 @@
       </div>
     </header>
     <section class="detail-intro" aria-labelledby="bookDetailName">
-      <div class="detail-cover" id="bookDetailCover" aria-hidden="true"><span class="detail-cover-title" id="bookDetailCoverTitle"></span></div>
+      <div class="detail-cover" id="bookDetailCover">
+        <span class="detail-cover-title" id="bookDetailCoverTitle" aria-hidden="true"></span>
+        <button type="button" id="bookDetailCoverOpen" aria-label="표지 크게 보기" aria-haspopup="dialog" aria-controls="bookDetailCoverViewer" hidden></button>
+      </div>
       <div class="detail-intro-copy">
         <h2 class="detail-book-name" id="bookDetailName"></h2>
         <p class="detail-book-credits" id="bookDetailCredits" hidden></p>
@@ -70,10 +73,17 @@
         <button class="detail-jump-button" id="bookDetailJump" type="button" data-detail-action="jump" aria-label="읽던 회차로 이동">${icon('list')}</button>
         <button class="detail-continue-button" id="bookDetailContinue" type="button" data-detail-action="continue"><span class="detail-continue-label" id="bookDetailContinueLabel">첫 화 보기</span><span class="detail-continue-chapter" id="bookDetailContinueChapter"></span></button>
       </div>
-    </footer>`;
+    </footer>
+    <dialog class="detail-cover-viewer" id="bookDetailCoverViewer" aria-label="표지 크게 보기">
+      <img id="bookDetailCoverImage" alt="" draggable="false">
+      <button type="button" class="detail-cover-close" aria-label="표지 닫기" autofocus>${icon('close')}</button>
+    </dialog>`;
   document.body.appendChild(screen);
 
   const $ = id => document.getElementById(id);
+  const coverViewer = $('bookDetailCoverViewer');
+  const coverImage = $('bookDetailCoverImage');
+  const coverOpen = $('bookDetailCoverOpen');
   const rowNodes = new Map();
   const savedScroll = new Map();
   let state = { book: null, chapters: [], ready: false, error: null };
@@ -151,9 +161,31 @@
     else node.style.removeProperty('background-image');
   }
 
+  coverOpen.addEventListener('click', () => {
+    const book = state.book;
+    if (screen.hidden || !book?.coverUrl || coverViewer.open) return;
+    coverImage.alt = book.name + ' 표지';
+    coverImage.src = book.coverUrl;
+    coverViewer.showModal();
+  });
+  // The image, backdrop and close button all return to the same detail view.
+  coverViewer.addEventListener('click', () => coverViewer.close());
+  coverViewer.addEventListener('close', () => {
+    if (coverViewer.open) return;
+    coverImage.removeAttribute('src');
+    coverImage.alt = '';
+  });
+  coverImage.addEventListener('error', () => {
+    if (!coverViewer.open) return;
+    coverViewer.close();
+    runAction('notify', '표지 이미지를 열지 못했습니다.');
+  });
+
   function render(data = {}) {
     const book = data.book && typeof data.book.name === 'string' ? data.book : null;
     const changedBook = state.book?.name !== book?.name;
+    if (coverViewer.open && (changedBook || !book?.coverUrl)) coverViewer.close();
+    if (coverViewer.open && state.book?.coverUrl !== book.coverUrl) coverImage.src = book.coverUrl;
     if (changedBook) {
       if (state.book && document.body.classList.contains('detail-visible')) savedScroll.set(state.book.name, window.scrollY);
       selectedTab = 'episodes';
@@ -181,6 +213,7 @@
     credits.textContent = [metadataText(book?.author), metadataText(book?.sourceName)].filter(Boolean).join(' · ');
     credits.hidden = !credits.textContent;
     setCover($('bookDetailCover'), book);
+    coverOpen.hidden = !book?.coverUrl;
     const count = state.chapters.length || Math.max(0, Number(book?.count) || 0);
     $('bookDetailTotal').textContent = `총 ${count.toLocaleString('ko-KR')}화`;
     $('bookDetailMeta').textContent = [formatSize(book?.bytes), dateLabel(book?.addedAt, true) ? dateLabel(book.addedAt, true) + ' 최근 추가' : ''].filter(Boolean).join(' · ');
@@ -413,6 +446,7 @@
   }
 
   function hide() {
+    if (coverViewer.open) coverViewer.close();
     if (document.body.classList.contains('detail-visible') && state.book) savedScroll.set(state.book.name, window.scrollY);
     screen.hidden = true;
     document.body.classList.remove('detail-visible');
