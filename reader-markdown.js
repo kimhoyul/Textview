@@ -3,7 +3,8 @@
   'use strict';
   const models = new WeakMap();
   const tags = { '*': 'em', '**': 'strong', '~~': 'del' };
-  const block = /^ {0,3}(?:(#{1,6})[ \t]+(?=\S)|>[ \t]?|(-{3,})[ \t]*$)/;
+  // Web novel chapter numbers often follow the marker directly, e.g. #001 or ##002화.
+  const block = /^ {0,3}(?:(#{1,6})(?:[ \t]+(?=\S)|(?=\d+(?:[^0-9a-zA-Z_]|$)))|>[ \t]?|(-{3,})[ \t]*$)/;
   const inline = /\\[\\*~#>!\-]|!\[([^\]\r\n]{0,500})\]\((https:\/\/(?:[^\s()<>\\]|\([^\s()<>\\]*\))+)\)|\*+|~{2,}/gi;
 
   function imageURL(value) {
@@ -45,7 +46,7 @@
 
   function render(reader, source) {
     // Avoid allocating a DOM element per line for large plain-text novels.
-    if (!/(?:^ {0,3}(?:#{1,6}[ \t]|>|---)|\*|~~|!\[|\\[\\#>\-])/m.test(source)) {
+    if (!/(?:^ {0,3}(?:#{1,6}[ \t0-9]|>|---)|\*|~~|!\[|\\[\\#>\-])/m.test(source)) {
       reader.textContent = source;
       return;
     }
