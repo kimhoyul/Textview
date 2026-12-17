@@ -41,15 +41,15 @@
   }
 
   async function fetchTimed(url, options = {}) {
-    try { return await fetch(url, { ...options, credentials: 'omit', cache: 'no-store', signal: AbortSignal.timeout(18000) }); }
+    try { return await fetch(url, { ...options, credentials: 'omit', cache: 'no-store', signal: AbortSignal.timeout(25000) }); }
     catch { throw new Error('표지 검색에 연결하지 못했습니다. 인터넷 연결을 확인해 주세요.'); }
   }
 
   async function supportsSeries() {
     const url = getEndpoint();
     if (health && health.time > Date.now() - 60000) return health.available;
-    const mark = (available, issue = '') => {
-      health = { time: Date.now(), available, issue };
+    const mark = (available, issue = '', direct = false) => {
+      health = { time: Date.now(), available, issue, direct };
       return available;
     };
     let response;
@@ -68,7 +68,7 @@
       body.curl === false
         ? 'NAS 서버에서 PHP cURL 확장이 비활성화되어 표지를 검색하지 못합니다.'
         : 'NAS의 표지 검색 기능이 비활성화되어 있습니다. cover-search.php와 PHP DOM 설정을 확인해 주세요.');
-    return mark(true);
+    return mark(true, '', body.novelpiaDirectSearch === true);
   }
 
   async function gateway(action, payload = {}, image = false, retry = true, context = mainContext) {
@@ -132,29 +132,79 @@
     return query;
   }
 
+  function directNovelId(query) {
+    if (typeof query !== 'string') return null;
+    query = query.trim();
+    const id = /^(?:novelpia:)?([1-9][0-9]{0,11})$/i.exec(query);
+    if (id) return id[1];
+    try {
+      const url = new URL(query);
+      if (url.protocol !== 'https:' || !['novelpia.com', 'www.novelpia.com'].includes(url.hostname)
+          || url.username || url.password || url.port) return null;
+      return /^\/novel\/([1-9][0-9]{0,11})\/?$/.exec(url.pathname)?.[1] || null;
+    } catch { return null; }
+  }
+
+  function directNovelURL(query) {
+    const id = directNovelId(query);
+    return id ? 'https://novelpia.com/novel/' + id : '';
+  }
+
+  function gatewayResults(rows, selectedEndpoint) {
+    return rows.flatMap(item => {
+      const provider = searchProvider(item?.id);
+      if (!provider || typeof item.title !== 'string' || !item.title.trim()) return [];
+      const hasCover = typeof item.token === 'string' && /^[a-f0-9]{48}$/.test(item.token)
+        && validThumbnail(item.thumbnailUrl, provider);
+      // A real public Novelpia work can be shown even if it has no usable cover.
+      if (!hasCover && provider !== 'novelpia') return [];
+      return [{ ...item, provider, endpoint: selectedEndpoint, token: hasCover ? item.token : null,
+        thumbnailUrl: hasCover ? item.thumbnailUrl : '', metadataOnly: !hasCover }];
+    }).slice(0, 24);
+  }
+
+  function titleKey(value) {
+    return String(value).normalize('NFC').replace(/\s+/g, '').replace(/[.。]$/u, '').toLocaleLowerCase('ko');
+  }
+
   async function search(query) {
-    query = normalizeQuery(query);
-    const key = getEndpoint() + '\n' + query;
+    const directId = directNovelId(query);
+    query = directId ? 'novelpia:' + directId : normalizeQuery(query).replace(/\s+/g, ' ');
+    const selectedEndpoint = getEndpoint();
+    const key = selectedEndpoint + '\n' + query;
     const saved = cache.get(key);
-    if (saved && saved.time > Date.now() - 60000) return saved.results;
+    if (saved?.results.length && saved.time > Date.now() - 60000) return saved.results;
     const available = await supportsSeries();
+    if (directId && (!available || !health?.direct)) {
+      throw new Error(!available ? (health?.issue || UPDATE_MESSAGE) : '작품 주소·번호 검색을 사용하려면 NAS의 검색 파일을 업데이트해 주세요.');
+    }
     let results = [];
     let primaryError = null;
     if (available) {
       try {
         const data = await gateway('cover_search', { query });
         if (!Array.isArray(data.results)) throw new Error(UPDATE_MESSAGE);
-        results = data.results.filter(item => item && searchProvider(item.id) && typeof item.title === 'string' && typeof item.token === 'string' && /^[a-f0-9]{48}$/.test(item.token) && validThumbnail(item.thumbnailUrl, searchProvider(item.id))).slice(0, 24).map(item => ({ ...item, provider: searchProvider(item.id), endpoint }));
+        if (selectedEndpoint !== getEndpoint()) throw new Error('NAS 연결 주소가 바뀌었습니다. 다시 검색해 주세요.');
+        results = gatewayResults(data.results, selectedEndpoint);
+        if (directId) results = results.filter(item => item.id === 'novelpia:' + directId);
+        else results.sort((a, b) => Number(titleKey(b.title) === titleKey(query)) - Number(titleKey(a.title) === titleKey(query)));
         clearSeriesCache();
       } catch (error) { primaryError = error; }
+    }
+    // A work number is Novelpia-specific, never send it to unrelated catalogues.
+    if (directId) {
+      if (primaryError) throw primaryError;
+      return results;
     }
     if (!results.length) {
       try { results = await searchLibrary(query); }
       catch (error) { throw primaryError || new Error(!available ? (health?.issue || UPDATE_MESSAGE) : error.message); }
     }
     if (!results.length && (!available || primaryError)) throw primaryError || new Error(health?.issue || UPDATE_MESSAGE);
-    if (cache.size >= 20) cache.delete(cache.keys().next().value);
-    cache.set(key, { time: Date.now(), results });
+    if (results.length) {
+      if (cache.size >= 20) cache.delete(cache.keys().next().value);
+      cache.set(key, { time: Date.now(), results });
+    }
     return results;
   }
 
@@ -196,5 +246,5 @@
     return new File([blob], '표지-' + match[1] + '.jpg', { type: blob.type });
   }
 
-  window.TextviewCoverSearch = { search, getImage, lookup };
+  window.TextviewCoverSearch = { search, getImage, lookup, directNovelURL };
 })();

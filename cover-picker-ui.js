@@ -43,9 +43,9 @@
       <p id="coverPickerStatus" class="cover-picker-status" role="status" aria-live="polite"></p>
       <form id="coverPickerSearchForm" class="cover-picker-search-form" role="search">
         <label class="cover-picker-search-field" for="coverPickerSearchInput">
-          <span class="cover-picker-visually-hidden">표지 검색어</span>
+          <span class="cover-picker-visually-hidden">작품 제목 또는 노벨피아 주소·번호</span>
           ${icon('search')}
-          <input id="coverPickerSearchInput" type="search" placeholder="책 제목으로 검색" autocomplete="off" enterkeyhint="search" maxlength="160">
+          <input id="coverPickerSearchInput" type="search" placeholder="작품 제목 또는 노벨피아 주소·번호" autocomplete="off" enterkeyhint="search" maxlength="160">
         </label>
         <button id="coverPickerSearchButton" type="submit">검색</button>
       </form>
@@ -54,7 +54,8 @@
           <h3 id="coverPickerResultsTitle">검색 결과</h3>
           <span id="coverPickerResultCount"></span>
         </div>
-        <p id="coverPickerSearchStatus" class="cover-picker-search-status" role="status" aria-live="polite">책 제목으로 표지를 검색해 주세요.</p>
+        <p id="coverPickerSearchStatus" class="cover-picker-search-status" role="status" aria-live="polite">제목이나 노벨피아 작품 주소·번호로 검색해 주세요.</p>
+        <a id="coverPickerOfficialLink" class="cover-picker-official-link" target="_blank" rel="noopener noreferrer" hidden>노벨피아 공식 작품 열기 ↗</a>
         <div id="coverPickerResultGrid" class="cover-picker-result-grid"></div>
       </section>
       <details class="cover-picker-other-methods">
@@ -120,6 +121,7 @@
   let state = { book: null, ready: false, busy: false, error: '' };
   let draft = { url: '', custom: false, changed: false, fileName: '', resultId: null, author: '', sourceName: '' };
   let searchState = { query: '', results: [], loading: false, error: '', searched: false };
+  let pendingCoverResult = null;
   let previousFocus = null;
   let previousThemeColor = null;
   let selectedTab = 'cover';
@@ -184,6 +186,7 @@
         author: metadataText(state.book?.author),
         sourceName: metadataText(state.book?.sourceName),
       };
+      pendingCoverResult = null;
       $('coverPickerFile').value = '';
       setStatus('');
       searchState = { query: state.book?.name || '', results: [], loading: false, error: '', searched: false };
@@ -665,7 +668,7 @@
     button.dataset.coverAction = 'result';
     button.dataset.resultIndex = String(index);
     const author = Array.isArray(result.author) ? result.author.join(', ') : (typeof result.author === 'string' ? result.author : '');
-    button.setAttribute('aria-label', `${result.title}${author ? ', ' + author : ''}, 표지 선택`);
+    button.setAttribute('aria-label', `${result.title}${author ? ', ' + author : ''}, ${result.metadataOnly ? '이미지 직접 선택' : '표지 선택'}`);
     const art = createElement('span', 'cover-picker-result-art');
     const placeholder = createElement('span', 'cover-picker-result-placeholder');
     placeholder.innerHTML = icon('default');
@@ -688,6 +691,7 @@
     copy.appendChild(createElement('span', 'cover-picker-result-title', result.title));
     if (author) copy.appendChild(createElement('span', 'cover-picker-result-author', author));
     if (typeof result.sourceName === 'string' && result.sourceName) copy.appendChild(createElement('span', 'cover-picker-result-source', result.sourceName));
+    if (result.metadataOnly) copy.appendChild(createElement('span', 'cover-picker-result-source', '표지 직접 선택'));
     button.append(art, copy);
     return button;
   }
@@ -700,10 +704,15 @@
     status.classList.toggle('is-error', Boolean(searchState.error));
     if (searchState.loading) status.textContent = '표지를 검색하고 있습니다.';
     else if (searchState.error) status.textContent = searchState.error;
-    else if (!searchState.searched) status.textContent = '책 제목으로 표지를 검색해 주세요.';
-    else if (!searchState.results.length) status.textContent = '검색 결과가 없습니다. 다른 제목으로 검색해 주세요.';
+    else if (!searchState.searched) status.textContent = '제목이나 노벨피아 작품 주소·번호로 검색해 주세요.';
+    else if (!searchState.results.length) status.textContent = '공개 검색 결과가 없습니다. 제목 일부 또는 노벨피아 공식 작품 주소·번호로 검색해 보세요.';
     else status.textContent = '';
     status.hidden = !status.textContent;
+    const official = $('coverPickerOfficialLink');
+    const officialURL = searchState.searched && window.TextviewCoverSearch?.directNovelURL?.(searchState.query);
+    official.hidden = !officialURL;
+    if (officialURL) official.href = officialURL;
+    else official.removeAttribute('href');
     $('coverPickerResultGrid').replaceChildren(...searchState.results.map(createResult));
     updateResultSelection();
   }
@@ -787,6 +796,7 @@
     chapterSearch = '';
     chapterVisibleLimit = 100;
     $('bookManagerChapterSearch').value = '';
+    pendingCoverResult = null;
     $('coverPickerFile').value = '';
     const color = document.querySelector('meta[name="theme-color"]');
     if (color && previousThemeColor) color.content = previousThemeColor;
@@ -810,14 +820,17 @@
     else if (action === 'import-txt') invoke('importTXT', state.book?.name);
     else if (action === 'rename-book') invoke('renameBook', state.book?.name);
     else if (action === 'files') invoke('manageFiles', state.book?.name);
-    else if (action === 'choose') $('coverPickerFile').click();
+    else if (action === 'choose') { pendingCoverResult = null; $('coverPickerFile').click(); }
     else if (action === 'default') invoke('useDefault');
     else if (action === 'read') invoke('openBook', state.book?.name);
     else if (action === 'save' && draft.changed) invoke('save');
     else if (action === 'back') invoke('back');
     else if (action === 'result') {
       const result = searchState.results[Number(button.dataset.resultIndex)];
-      if (result) invoke('chooseResult', result.id);
+      if (result?.metadataOnly) {
+        pendingCoverResult = result;
+        $('coverPickerFile').click();
+      } else if (result) invoke('chooseResult', result.id);
     }
   });
   $('coverPickerSearchForm').addEventListener('submit', event => {
@@ -847,7 +860,9 @@
   $('coverPickerFile').addEventListener('change', event => {
     const file = event.target.files?.[0];
     event.target.value = '';
-    if (file && state.ready && !state.busy) invoke('selectFile', file);
+    const result = pendingCoverResult;
+    pendingCoverResult = null;
+    if (file && state.ready && !state.busy && !screen.hidden) invoke('selectFile', file, result?.id || '', result);
   });
   screen.addEventListener('keydown', event => {
     if (event.key === 'Escape' && !state.busy && !orderBusy) {

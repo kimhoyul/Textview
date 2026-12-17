@@ -244,6 +244,8 @@ html:has(body.cover-visible)::-webkit-scrollbar { display: none; }
 .cover-picker-results-heading > span { color: #9f97ad; font-size: 12px; line-height: 1.4; font-variant-numeric: tabular-nums; }
 .cover-picker-search-status { padding: 13px 0 18px; color: #aaa5b4; font-size: 13px; line-height: 1.6; word-break: keep-all; overflow-wrap: anywhere; }
 .cover-picker-search-status.is-error { color: #edb6b6; }
+.cover-picker-official-link { display: inline-block; margin: 0 0 14px; color: #c4a7ff; font-size: 13px; text-decoration: underline; }
+.cover-picker-official-link[hidden] { display: none; }
 .cover-picker-result-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px 17px; }
 .cover-picker-screen .cover-picker-result { display: flex; flex-direction: column; min-width: 0; width: 100%; text-align: left; }
 .cover-picker-result-art { position: relative; display: block; width: 100%; aspect-ratio: 2 / 3; border: 2px solid transparent; border-radius: 5px; background: #27252c; overflow: hidden; }
