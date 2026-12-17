@@ -56,6 +56,11 @@
         </div>
         <p id="coverPickerSearchStatus" class="cover-picker-search-status" role="status" aria-live="polite">제목이나 노벨피아 작품 주소·번호로 검색해 주세요.</p>
         <a id="coverPickerOfficialLink" class="cover-picker-official-link" target="_blank" rel="noopener noreferrer" hidden>노벨피아 공식 작품 열기 ↗</a>
+        <div id="novelLinkPanel" class="novel-link-panel" hidden>
+          <strong id="novelLinkTitle"></strong>
+          <label id="novelAuthorLabel">작가명 <input id="novelLinkAuthor" placeholder="선택 사항" maxlength="100" autocomplete="off"></label>
+          <button type="button" id="novelLinkButton" data-cover-action="link-novel">이 책에 직접 연결</button>
+        </div>
         <div id="coverPickerResultGrid" class="cover-picker-result-grid"></div>
       </section>
       <details class="cover-picker-other-methods">
@@ -122,6 +127,7 @@
   let draft = { url: '', custom: false, changed: false, fileName: '', resultId: null, author: '', sourceName: '' };
   let searchState = { query: '', results: [], loading: false, error: '', searched: false };
   let pendingCoverResult = null;
+  let editingQuery = false;
   let previousFocus = null;
   let previousThemeColor = null;
   let selectedTab = 'cover';
@@ -186,6 +192,7 @@
         author: metadataText(state.book?.author),
         sourceName: metadataText(state.book?.sourceName),
       };
+      editingQuery = false;
       pendingCoverResult = null;
       $('coverPickerFile').value = '';
       setStatus('');
@@ -630,7 +637,7 @@
   }
 
   function setDraft(data = {}) {
-    draft = { ...draft, ...data };
+    draft = { ...draft, linkOnly: false, novelpiaId: '', resultId: null, ...data };
     draft.url = typeof draft.url === 'string' ? draft.url : '';
     draft.custom = Boolean(draft.custom);
     draft.changed = Boolean(draft.changed);
@@ -649,7 +656,7 @@
     ) : [];
     if (data.query !== undefined) {
       searchState.query = typeof data.query === 'string' ? data.query : '';
-      $('coverPickerSearchInput').value = searchState.query;
+      if (!editingQuery) $('coverPickerSearchInput').value = searchState.query;
     }
     renderSearch();
     updateControls();
@@ -692,6 +699,7 @@
     if (author) copy.appendChild(createElement('span', 'cover-picker-result-author', author));
     if (typeof result.sourceName === 'string' && result.sourceName) copy.appendChild(createElement('span', 'cover-picker-result-source', result.sourceName));
     if (result.metadataOnly) copy.appendChild(createElement('span', 'cover-picker-result-source', '표지 직접 선택'));
+    if (result.local) copy.appendChild(createElement('span', 'cover-picker-result-source', '이 기기에 저장된 정보'));
     button.append(art, copy);
     return button;
   }
@@ -713,6 +721,21 @@
     official.hidden = !officialURL;
     if (officialURL) official.href = officialURL;
     else official.removeAttribute('href');
+    const panel = $('novelLinkPanel');
+    const directId = officialURL ? officialURL.split('/').pop() : '';
+    const matched = searchState.results.find(row => row.id === 'novelpia:' + directId);
+    const allowLink = directId && !searchState.loading && (searchState.error || matched?.metadataOnly);
+    panel.hidden = !allowLink;
+    if (allowLink) {
+      if (panel.dataset.novelId !== directId || panel.dataset.book !== state.book?.name || matched?.local && draft.changed) {
+        $('novelLinkAuthor').value = (draft.novelpiaId === directId ? draft.author : '') || '';
+      }
+      panel.dataset.novelId = directId;
+      panel.dataset.book = state.book?.name || '';
+      $('novelLinkTitle').textContent = (matched?.title || state.book?.name) + ' · 노벨피아 ' + directId;
+      $('novelAuthorLabel').hidden = Boolean(matched?.author && !matched.local);
+      $('novelLinkButton').textContent = matched?.local ? '연결 정보 수정' : matched ? '현재 표지로 연결' : '이 책에 직접 연결';
+    }
     $('coverPickerResultGrid').replaceChildren(...searchState.results.map(createResult));
     updateResultSelection();
   }
@@ -729,7 +752,7 @@
 
   function updatePreview() {
     const credits = $('coverPickerBookCredits');
-    credits.textContent = [metadataText(draft.author), metadataText(draft.sourceName)].filter(Boolean).join(' · ');
+    credits.textContent = [metadataText(draft.author), metadataText(draft.sourceName), draft.novelpiaId].filter(Boolean).join(' · ');
     credits.hidden = !credits.textContent;
     const hasImage = draft.custom && Boolean(draft.url);
     const image = $('coverPickerImage');
@@ -748,7 +771,8 @@
     const unavailable = !state.ready || state.busy || !state.book;
     $('coverPickerSave').disabled = unavailable || !draft.changed || orderBusy;
     $('coverPickerSave').hidden = selectedTab !== 'cover';
-    $('coverPickerSave').textContent = '표지 저장';
+    $('coverPickerSave').textContent = draft.linkOnly ? '작품 저장' : '표지 저장';
+    $('novelLinkButton').disabled = unavailable || searchState.loading || editingQuery;
     screen.setAttribute('aria-busy', String(state.busy || orderBusy));
     $('bookManagerCoverTab').disabled = orderBusy;
     $('bookManagerChaptersTab').disabled = orderBusy;
@@ -756,7 +780,7 @@
     $('coverPickerChoose').disabled = unavailable;
     $('coverPickerDefault').disabled = unavailable;
     $('coverPickerRead').disabled = unavailable;
-    $('coverPickerSearchButton').disabled = unavailable || searchState.loading || !$('coverPickerSearchInput').value.trim();
+    $('coverPickerSearchButton').disabled = unavailable || (searchState.loading && !editingQuery) || !$('coverPickerSearchInput').value.trim();
     $('coverPickerSearchInput').disabled = !state.ready || state.busy || !state.book;
     screen.querySelectorAll('[data-cover-action="result"]').forEach(button => { button.disabled = unavailable || searchState.loading; });
     screen.querySelector('[data-cover-action="back"]').disabled = state.busy || orderBusy;
@@ -797,6 +821,7 @@
     chapterVisibleLimit = 100;
     $('bookManagerChapterSearch').value = '';
     pendingCoverResult = null;
+    editingQuery = false;
     $('coverPickerFile').value = '';
     const color = document.querySelector('meta[name="theme-color"]');
     if (color && previousThemeColor) color.content = previousThemeColor;
@@ -821,6 +846,10 @@
     else if (action === 'rename-book') invoke('renameBook', state.book?.name);
     else if (action === 'files') invoke('manageFiles', state.book?.name);
     else if (action === 'choose') { pendingCoverResult = null; $('coverPickerFile').click(); }
+    else if (action === 'link-novel') {
+      const panel = $('novelLinkPanel');
+      if (!panel.hidden && !editingQuery) invoke('linkNovel', panel.dataset.novelId, $('novelLinkAuthor').value.trim());
+    }
     else if (action === 'default') invoke('useDefault');
     else if (action === 'read') invoke('openBook', state.book?.name);
     else if (action === 'save' && draft.changed) invoke('save');
@@ -836,12 +865,16 @@
   $('coverPickerSearchForm').addEventListener('submit', event => {
     event.preventDefault();
     const query = $('coverPickerSearchInput').value.trim();
-    if (!query || !state.ready || state.busy || searchState.loading) return;
+    if (!query || !state.ready || state.busy || (searchState.loading && !editingQuery)) return;
     $('coverPickerSearchInput').blur();
+    editingQuery = false;
     searchState.query = query;
     invoke('search', query);
   });
-  $('coverPickerSearchInput').addEventListener('input', updateControls);
+  $('coverPickerSearchInput').addEventListener('input', () => {
+    editingQuery = $('coverPickerSearchInput').value.trim() !== searchState.query;
+    updateControls();
+  });
   $('bookManagerChapterSearch').addEventListener('input', event => {
     chapterSearch = event.target.value;
     chapterVisibleLimit = 100;

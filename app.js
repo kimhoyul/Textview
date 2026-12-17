@@ -267,7 +267,7 @@
 
   function storedCover(book) {
     const value = memoryState.get('cover:' + book)?.value;
-    return value?.blob instanceof Blob ? value : null;
+    return value?.blob instanceof Blob || coverCredits(value).novelpiaId ? value : null;
   }
 
   function episodeInfo(book) {
@@ -282,7 +282,7 @@
     const credits = coverCredits(storedCover(book));
     const provider = model.providerForSource?.(credits.sourceName) || null;
     return info && model.sameEpisodeTitle(info.title, book, info.provider) && (!credits.author || model.authorKey(credits.author) === model.authorKey(info.author))
-      && (!provider || provider === info.provider) ? info : null;
+      && (!provider || provider === info.provider) && (!credits.novelpiaId || credits.novelpiaId === info.productId) ? info : null;
   }
 
   function episodeNumber(chapter) {
@@ -431,7 +431,7 @@
     const value = await window.TextviewCoverImage.restore(cover.imageDataURL);
     if (!valid() || !nas.isSharedCoverCurrent(cover, safe)) return false;
     if (value.width !== cover.width || value.height !== cover.height) throw new Error('NAS 표지 이미지 정보를 확인하지 못했습니다.');
-    const record = { key, value: { ...value, ...coverCredits(cover),
+    const record = { key, value: { ...value, ...coverCredits(original?.value?.novelpiaId ? original.value : cover),
       sharedNAS: { endpoint: safe.endpoint, folder: safe.folder, revision: cover.revision } }, updatedAt: Date.now() };
     const saved = await new Promise((resolve, reject) => {
       const tx = db.transaction('state', 'readwrite');
@@ -859,7 +859,9 @@
   function coverCredits(value) {
     const clean = text => typeof text === 'string' ? text.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 300) : '';
     return { author: clean(Array.isArray(value?.author) ? value.author.filter(item => typeof item === 'string').join(', ') : value?.author),
-      sourceName: clean(value?.sourceName) };
+      sourceName: clean(value?.sourceName),
+      ...(value?.sourceName === '노벨피아' && typeof value.novelpiaId === 'string' && /^[1-9][0-9]{0,11}$/.test(value.novelpiaId)
+        ? { novelpiaId: String(value.novelpiaId) } : {}) };
   }
 
   // Older cover records did not retain search metadata. Only exact titles with
@@ -968,7 +970,7 @@
     coverBookName = book;
     coverActive = true;
     const saved = storedCover(book);
-    coverDraft = { url: coverURL(book), custom: !!saved, changed: false, ownedURL: false, ...coverCredits(saved) };
+    coverDraft = { url: coverURL(book), custom: saved?.blob instanceof Blob, changed: false, ownedURL: false, ...coverCredits(saved) };
     coverSearch = { query: book, results: [], loading: false, error: '' };
     readingActive = false;
     shelfActive = false;
@@ -989,7 +991,7 @@
     window.TextviewCoverPicker.show();
     $('themeColor').content = '#111214';
     document.title = book + ' · 작품 관리';
-    if (tab !== 'chapters') void searchCovers(book);
+    if (tab !== 'chapters') void searchCovers(saved?.novelpiaId || book);
   }
 
   function confirmLeaveCoverManager() {
@@ -1337,7 +1339,7 @@
   async function searchCovers(query) {
     if (!coverActive || coverProcessing) return;
     window.TextviewCoverPicker.setStatus('');
-    const term = String(query || '').trim().slice(0, 120);
+    const term = String(query || '').trim().slice(0, 160);
     const token = ++coverSearchRequest;
     if (!navigator.onLine) {
       coverSearch = { query: term, results: [], loading: false, error: '인터넷 연결 후 표지를 검색해 주세요.' };
@@ -1358,7 +1360,12 @@
       coverSearch = { query: term, results, loading: false, error: '' };
     } catch (error) {
       if (!coverActive || token !== coverSearchRequest) return;
-      coverSearch = { query: term, results: [], loading: false, error: explainError(error) };
+      const saved = storedCover(coverBookName);
+      const url = window.TextviewCoverSearch?.directNovelURL?.(term);
+      const linked = saved?.novelpiaId && url === 'https://novelpia.com/novel/' + saved.novelpiaId;
+      coverSearch = { query: term, loading: false, error: linked ? '' : explainError(error),
+        results: linked ? [{ id: 'novelpia:' + saved.novelpiaId, title: coverBookName, ...coverCredits(saved),
+          metadataOnly: true, local: true, provider: 'novelpia' }] : [] };
     }
     renderCoverPicker();
   }
@@ -1372,9 +1379,10 @@
     try {
       const value = await window.TextviewCoverImage.prepare(file);
       if (!coverActive || token !== coverRequest) return;
+      const credits = searchResult ? selectedCredits(searchResult) : coverDraft?.novelpiaId ? coverCredits(coverDraft) : {};
       releaseCoverDraft();
       coverDraft = { ...value, url: URL.createObjectURL(value.blob), custom: true,
-        changed: true, ownedURL: true, resultId, ...coverCredits(searchResult) };
+        changed: true, ownedURL: true, resultId, ...credits };
       window.TextviewCoverPicker.setStatus('');
     } catch (error) {
       if (token === coverRequest) window.TextviewCoverPicker.setStatus(explainError(error), true);
@@ -1382,6 +1390,30 @@
       coverProcessing = false;
       renderCoverPicker();
     }
+  }
+
+  function selectedCredits(result) {
+    const match = /^novelpia:([1-9][0-9]{0,11})$/.exec(result?.id || '');
+    const credits = coverCredits(result);
+    if (match && result.provider === 'novelpia' && window.TextviewEpisodeTitleModel?.sameEpisodeTitle(result.title, coverBookName, 'novelpia')) {
+      return { ...credits, sourceName: '노벨피아', novelpiaId: match[1] };
+    }
+    return { author: credits.author, sourceName: credits.sourceName };
+  }
+
+  function linkNovel(id, author) {
+    if (!coverActive || coverProcessing || busy || !db || !coverDraft || !/^[1-9][0-9]{0,11}$/.test(id)) return;
+    const result = coverSearch.results.find(row => row.id === 'novelpia:' + id);
+    const direct = window.TextviewCoverSearch.directNovelURL(coverSearch.query) === 'https://novelpia.com/novel/' + id;
+    if (!result && (!direct || !coverSearch.error)) return;
+    if (result && !window.TextviewEpisodeTitleModel.sameEpisodeTitle(result.title, coverBookName, 'novelpia')) {
+      window.TextviewCoverPicker.setStatus('책 이름과 검색된 작품명이 달라 연결하지 않았습니다.', true);
+      return;
+    }
+    Object.assign(coverDraft, coverCredits({ author: result?.local ? author : result?.author || author, sourceName: '노벨피아', novelpiaId: id }),
+      { changed: true, resultId: 'novelpia:' + id, linkOnly: true });
+    renderCoverPicker();
+    window.TextviewCoverPicker.setStatus('노벨피아 ' + id + ' · 저장하면 현재 표지를 유지하고 작품을 연결합니다.');
   }
 
   async function selectSearchCover(id) {
@@ -1420,9 +1452,16 @@
     coverEditGeneration.set(book, (coverEditGeneration.get(book) || 0) + 1);
     coverProcessing = true;
     renderCoverPicker();
-    window.TextviewCoverPicker.setStatus('표지를 저장하고 있습니다.');
+    const linking = !!coverDraft.linkOnly;
+    window.TextviewCoverPicker.setStatus(linking ? '작품 정보를 저장하고 있습니다.' : '표지를 저장하고 있습니다.');
     try {
-      if (coverDraft.custom) {
+      if (linking) {
+        const value = coverDraft.ownedURL ? { blob: coverDraft.blob, width: coverDraft.width, height: coverDraft.height,
+          fileName: coverDraft.fileName } : coverDraft.custom ? storedCover(book) : {};
+        const record = { key, value: { ...value, ...coverCredits(coverDraft) }, updatedAt: Date.now() };
+        await dbRequest('state', 'put', record);
+        memoryState.set(key, record);
+      } else if (coverDraft.custom) {
         const record = { key, value: { blob: coverDraft.blob, width: coverDraft.width,
           height: coverDraft.height, fileName: coverDraft.fileName, ...coverCredits(coverDraft) }, updatedAt: Date.now() };
         await dbRequest('state', 'put', record);
@@ -1443,12 +1482,13 @@
       // Replace any temporary image URL with the newly committed DB record.
       releaseCoverDraft();
       const stored = storedCover(book);
-      coverDraft = { url: coverURL(book), custom: !!stored,
+      coverDraft = { url: coverURL(book), custom: stored?.blob instanceof Blob,
         changed: false, ownedURL: false, ...coverCredits(stored) };
       coverProcessing = false;
       renderHome();
-      window.TextviewCoverPicker.setStatus('표지를 저장했습니다.');
-      showToast('표지를 저장했습니다.');
+      const message = linking ? '노벨피아 작품을 연결했습니다.' : '표지를 저장했습니다.';
+      window.TextviewCoverPicker.setStatus(message);
+      showToast(message);
     } catch (error) {
       window.TextviewCoverPicker.setStatus('표지 저장에 실패했습니다. ' + explainError(error), true);
     } finally {
@@ -1475,7 +1515,7 @@
       chapterId: chapter.id, chapterName: displayChapterTitle(chapter, true), ratio, hasRead: !!saved,
       progressRatio: (list.findIndex(item => item.id === chapter.id) + ratio) / list.length,
       artIndex: window.TextviewHome?.getArtIndex(name) || 0,
-      coverUrl: coverURL(name), hasCustomCover: !!storedCover(name), ...coverCredits(storedCover(name))
+      coverUrl: coverURL(name), hasCustomCover: storedCover(name)?.blob instanceof Blob, ...coverCredits(storedCover(name))
     };
   }
 
@@ -2617,7 +2657,7 @@
       for (const book of new Set(chapters.map(chapter => chapter.book))) {
         const cover = storedCover(book);
         if (cover) {
-          const item = { book, image: await window.TextviewCoverImage.serialize(cover) };
+          const item = { book, image: cover.blob instanceof Blob ? await window.TextviewCoverImage.serialize(cover) : null };
           if (Object.hasOwn(cover, 'author') || Object.hasOwn(cover, 'sourceName')) Object.assign(item, coverCredits(cover));
           covers.push(item);
         }
@@ -2678,7 +2718,7 @@
           for (const field of ['author', 'sourceName']) {
             if (item[field] !== undefined && (typeof item[field] !== 'string' || item[field].length > 300 || /[\u0000-\u001f\u007f]/.test(item[field]))) throw new Error('백업의 작품 정보가 올바르지 않습니다.');
           }
-          const value = await window.TextviewCoverImage.restore(item.image);
+          const value = item.image === null && coverCredits(item).novelpiaId ? {} : await window.TextviewCoverImage.restore(item.image);
           if (item.author !== undefined || item.sourceName !== undefined) Object.assign(value, coverCredits(item));
           restoredCovers.set(book, value);
         }
@@ -2742,7 +2782,7 @@
         if (!availableBooks.has(book)) continue;
         const key = 'cover:' + book;
         const record = await dbRequest('state', 'get', key);
-        if (record?.value?.blob instanceof Blob) { memoryState.set(key, record); continue; }
+        if (record?.value?.blob instanceof Blob || record?.value?.novelpiaId) { memoryState.set(key, record); continue; }
         const restored = { key, value, updatedAt: Date.now() };
         await dbRequest('state', 'put', restored);
         memoryState.set(key, restored);
@@ -2926,7 +2966,7 @@
   if (window.TextviewCoverPicker) window.TextviewCoverPicker.actions = {
     back: backFromCoverManager, selectFile: selectCoverFile, useDefault: useDefaultCover,
     save: saveCover, openBook: readFromCoverManager, search: searchCovers,
-    chooseResult: selectSearchCover,
+    chooseResult: selectSearchCover, linkNovel,
     renameChapterFile: (book, id, name) => renameManagedChapterFile(book, id, name),
     deleteChapter: (book, id) => deleteManagedChapter(book, id),
     saveOrder: (book, ids) => saveManagedChapterOrder(book, ids),

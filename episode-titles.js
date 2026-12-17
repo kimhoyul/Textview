@@ -102,6 +102,11 @@
     const title = typeof book === 'string' ? book : book?.name || book?.title;
     const author = typeof book === 'object' && typeof book?.author === 'string' ? book.author.trim() : '';
     if (!validText(title) || [...title.trim()].length > 100 || (author && !validText(author))) throw new Error('작품 이름과 작가 정보를 확인해 주세요.');
+    // A selected id avoids ambiguous name matching. The caller still checks
+    // the returned title and author before caching or syncing any headings.
+    if (book?.sourceName === '노벨피아' && typeof book.novelpiaId === 'string' && /^[1-9][0-9]{0,11}$/.test(book.novelpiaId)) {
+      return { provider: 'novelpia', productId: book.novelpiaId, title, author, sourceName: '노벨피아' };
+    }
     if (!window.TextviewCoverSearch?.lookup) throw new Error(UPDATE_MESSAGE);
     const lookupEndpoint = getEndpoint();
     const rows = await window.TextviewCoverSearch.lookup(title.trim());

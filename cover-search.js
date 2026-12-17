@@ -101,6 +101,9 @@
         return gateway(action, payload, image, false, context);
       }
       if (data.error?.code === 'COVER_TOKEN_EXPIRED' && context === mainContext) clearSeriesCache();
+      if (data.error?.code === 'COVER_DIRECT_UNAVAILABLE') {
+        throw Object.assign(new Error('NAS가 노벨피아 작품 정보를 불러오지 못했습니다. 공식 페이지에서 작품을 확인하고 직접 연결할 수 있습니다.'), { code: data.error.code });
+      }
       throw new Error(typeof data.error?.message === 'string' ? data.error.message : UPDATE_MESSAGE);
     }
     return data;
@@ -193,8 +196,20 @@
     }
     // A work number is Novelpia-specific, never send it to unrelated catalogues.
     if (directId) {
-      if (primaryError) throw primaryError;
-      return results;
+      if (results.length) return results;
+      // The public episode API has independent parsing and a separate session.
+      // It must confirm the exact provider and id before supplying a work.
+      if ((!primaryError || primaryError.code === 'COVER_DIRECT_UNAVAILABLE') && selectedEndpoint === getEndpoint() && window.TextviewEpisodeTitles?.getPage) {
+        try {
+          const page = await window.TextviewEpisodeTitles.getPage(directId, 1, 'novelpia');
+          if (selectedEndpoint === getEndpoint() && page?.provider === 'novelpia' && page.productId === directId
+              && typeof page.title === 'string' && page.title.trim()) {
+            return [{ id: 'novelpia:' + directId, provider: 'novelpia', title: page.title.trim(),
+              author: page.author, sourceName: '노벨피아', metadataOnly: true, thumbnailUrl: '', token: null }];
+          }
+        } catch { /* Keep the original cover lookup error. */ }
+      }
+      throw primaryError || new Error('작품 번호에 해당하는 공개 정보를 불러오지 못했습니다.');
     }
     if (!results.length) {
       try { results = await searchLibrary(query); }
