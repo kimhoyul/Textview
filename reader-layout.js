@@ -6,7 +6,11 @@
     dark: true, wrap: 'word', viewMode: 'page', pageEffect: 'none'
   };
   let settings = { ...defaults };
-  let reader, viewport, face, clip, stage;
+  let reader, viewport, face, clip, stage, cover;
+  let coverKey = '';
+  // Saved ratios still measure TXT only. Both the cover and the first text
+  // page have ratio zero, so remember how far past the cover we are separately.
+  let coverProgress = 0;
   let active = false;
   let anchorRatio = 0;
   let pageIndex = 0;
@@ -41,8 +45,19 @@
       pageEffect: 'none'
     };
   }
-  function nativeRatio() {
+  function scrollRange() {
     const maximum = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+    return { maximum, intro: Math.min(maximum, cover.offsetHeight) };
+  }
+  function nativeRatio() {
+    const { maximum, intro } = scrollRange();
+    if (intro) coverProgress = ratio(window.scrollY / intro);
+    return maximum > intro ? ratio((window.scrollY - intro) / (maximum - intro)) : 0;
+  }
+  function progress() {
+    if (!active) return anchorRatio;
+    if (settings.viewMode === 'page') return pageIndex / Math.max(1, pageCount - 1);
+    const { maximum } = scrollRange();
     return maximum ? ratio(window.scrollY / maximum) : 0;
   }
   function getRatio() {
@@ -53,7 +68,7 @@
     return {
       active, mode: settings.viewMode, viewMode: settings.viewMode,
       effect: settings.pageEffect, pageEffect: settings.pageEffect,
-      settings: { ...settings }, ratio: getRatio(), pageIndex,
+      settings: { ...settings }, ratio: getRatio(), coverProgress, progress: progress(), pageIndex,
       page: pageIndex + 1, pageNumber: pageIndex + 1, pageCount,
       pageWidth, pageHeight, transitioning: false, textOffset: anchorOffset,
       canPrevious: pageIndex > 0, canNext: pageIndex < pageCount - 1
@@ -131,6 +146,9 @@
     reader.parentNode.insertBefore(viewport, reader);
     viewport.appendChild(face);
     face.appendChild(clip);
+    cover = document.createElement('div');
+    cover.className = 'reader-cover';
+    clip.appendChild(cover);
     clip.appendChild(stage);
     stage.appendChild(reader);
     viewport.addEventListener('touchstart', touchStart, { passive: true });
@@ -139,6 +157,29 @@
     viewport.addEventListener('touchcancel', () => { gesture = null; }, { passive: true });
     startObservers();
     return true;
+  }
+  function setCover({ name, coverUrl, artIndex }) {
+    if (!ensureElements()) return;
+    const key = JSON.stringify([name, coverUrl, artIndex]);
+    if (key === coverKey) return;
+    coverKey = key;
+    function showDefault() {
+      if (key !== coverKey) return;
+      const art = document.createElement('div');
+      art.className = 'detail-cover detail-art-' + artIndex;
+      const title = document.createElement('span');
+      title.className = 'detail-cover-title';
+      title.textContent = name;
+      art.appendChild(title);
+      cover.replaceChildren(art);
+    }
+    if (!coverUrl) return showDefault();
+    const image = document.createElement('img');
+    image.alt = name + ' 표지';
+    image.draggable = false;
+    image.addEventListener('error', showDefault, { once: true });
+    image.src = coverUrl;
+    cover.replaceChildren(image);
   }
   function applyMode() {
     const paged = active && settings.viewMode === 'page';
@@ -181,13 +222,13 @@
     if (!rect) return null;
     // Column rects include the stage's current translation, even outside the clip.
     const x = rect.left - clip.getBoundingClientRect().left - stageOffset;
-    return Math.max(0, Math.min(pageCount - 1, Math.floor((x + 1) / pageWidth)));
+    return 1 + Math.max(0, Math.min(pageCount - 2, Math.floor((x + 1) / pageWidth)));
   }
   function rememberPageStart() {
     const node = textNode();
     anchorText = node;
     anchorOffset = null;
-    if (!node?.length) return;
+    if (!pageIndex || !node?.length) return;
     let low = 0, high = node.length;
     while (low < high) {
       const mid = Math.floor((low + high) / 2);
@@ -198,15 +239,25 @@
     }
     anchorOffset = Math.min(low, node.length - 1);
   }
+  function pageForPosition(value) {
+    if (!value && coverProgress < 1) return 0;
+    return 1 + Math.round(value * (pageCount - 2));
+  }
+  function bodyRatio(index) {
+    return Math.max(0, index - 1) / Math.max(1, pageCount - 2);
+  }
   function placePage(index) {
-    stageOffset = -index * pageWidth;
+    coverProgress = index === 0 ? 0 : 1;
+    viewport.classList.toggle('is-cover-page', index === 0);
+    stageOffset = -Math.max(0, index - 1) * pageWidth;
     stage.style.transform = `translateX(${stageOffset}px)`;
   }
-  function restoreNative(value) {
-    const maximum = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
-    window.scrollTo(0, maximum * value);
+  function restoreNative(value, seek = false) {
+    const { maximum, intro } = scrollRange();
+    if (value > 0) coverProgress = 1;
+    window.scrollTo(0, seek ? maximum * value : intro * coverProgress + (maximum - intro) * value);
     nativeTarget = window.scrollY;
-    anchorRatio = value;
+    anchorRatio = nativeRatio();
   }
   function reflow(value) {
     const keep = typeof value === 'number' ? ratio(value) : anchorRatio;
@@ -248,10 +299,10 @@
       viewport.style.setProperty('--tv-content-height', `${pageHeight}px`);
       viewport.style.setProperty('--tv-column-gap', `${gap}px`);
       // scrollWidth is the actual multi-column width; the final page has no trailing gap.
-      pageCount = Math.max(1, Math.ceil((reader.scrollWidth + gap - 1) / pageWidth));
+      pageCount = 1 + Math.max(1, Math.ceil((reader.scrollWidth + gap - 1) / pageWidth));
       // Read the saved character's new column before moving the stage.
       const anchoredPage = preserveCharacter ? characterPage(anchorText, anchorOffset) : null;
-      pageIndex = Math.min(pageCount - 1, Math.round(keep * (pageCount - 1)));
+      pageIndex = pageForPosition(keep);
       if (anchoredPage !== null) pageIndex = anchoredPage;
       placePage(pageIndex);
       if (!preserveCharacter || anchoredPage === null) rememberPageStart();
@@ -271,9 +322,14 @@
     }
     return getState();
   }
-  function show() {
+  function show(book, position) {
     if (!ensureElements()) return getState();
-    if (active) anchorRatio = getRatio();
+    if (book) {
+      setCover(book);
+      anchorText = anchorOffset = null;
+      anchorRatio = ratio(position?.ratio);
+      coverProgress = anchorRatio > 0 ? 1 : ratio(position?.coverProgress);
+    } else if (active) anchorRatio = getRatio();
     active = true;
     return reflow(anchorRatio);
   }
@@ -297,11 +353,12 @@
       // app.js reapplies the same stored ratio after settings reflow. Do not
       // discard the character we just preserved by remapping that ratio again.
       if (!keepCharacter) {
-        pageIndex = Math.min(pageCount - 1, Math.round(anchorRatio * (pageCount - 1)));
+        pageIndex = options.seek ? Math.round(nextRatio * (pageCount - 1)) : pageForPosition(nextRatio);
+        if (options.seek) anchorRatio = bodyRatio(pageIndex);
         placePage(pageIndex);
         rememberPageStart();
       }
-    } else restoreNative(anchorRatio);
+    } else restoreNative(anchorRatio, options.seek);
     // Keep the caller's exact ratio in page mode until the reader turns a page.
     changed();
     return getState();
@@ -314,7 +371,7 @@
     const next = Math.max(0, Math.min(pageCount - 1, pageIndex + step));
     if (next === pageIndex) return false;
     pageIndex = next;
-    anchorRatio = pageCount > 1 ? pageIndex / (pageCount - 1) : 0;
+    anchorRatio = bodyRatio(pageIndex);
     placePage(next);
     rememberPageStart();
     changed();
@@ -396,7 +453,7 @@
     page(delta);
   }, true);
   window.TextviewReaderLayout = {
-    configure, show, hide, getRatio, setRatio, reflow, page, getState,
+    configure, show, hide, setCover, getRatio, setRatio, reflow, page, getState,
     onChange(callback) {
       if (typeof callback !== 'function') return () => {};
       listeners.add(callback);

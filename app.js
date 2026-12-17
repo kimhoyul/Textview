@@ -1539,6 +1539,10 @@
 
   function renderHome() {
     const books = [...new Set(chapters.map(chapter => chapter.book))].map(bookModel).filter(Boolean);
+    if (readingActive && current) {
+      const book = books.find(item => item.name === current.book);
+      if (book) window.TextviewReaderLayout?.setCover(book);
+    }
     books.sort((a, b) => b.addedAt - a.addedAt || collator.compare(a.name, b.name));
     const data = { books, lastId: readState('last', null), ready: !!db && !busy, error: homeError };
     window.TextviewHome?.render(data);
@@ -1670,7 +1674,8 @@
     clearTimeout(positionTimer);
     if (editingReader || !readingActive || !current || suppressPosition || switching) return;
     lastRatio = getRatio();
-    writeState('position:' + current.id, { ratio: lastRatio });
+    writeState('position:' + current.id, { ratio: lastRatio,
+      coverProgress: window.TextviewReaderLayout?.getState().coverProgress ?? 0 });
   }
   function scrollToRatio(ratio) {
     if (readingActive && window.TextviewReaderLayout) {
@@ -1733,7 +1738,7 @@
       chapterName: current ? displayChapterTitle(current, true) : '', bookName: current?.book || '',
       chapterId: current?.id || '', chapterNumber: current ? episodeNumber(current) || (index >= 0 ? index + 1 : null) : null,
       bookmarked: !!(current && readState('bookmark:' + current.id, null)),
-      ratio: lastRatio, page: layout.page || 1, pageCount: layout.pageCount || 1,
+      ratio: layout.progress ?? lastRatio, page: layout.page || 1, pageCount: layout.pageCount || 1,
       canPrevChapter: index > 0, canNextChapter: index >= 0 && index < list.length - 1 });
   }
 
@@ -1775,6 +1780,7 @@
     if (editingReader || !db || !readingActive || !current || busy || switching || suppressPosition ||
         $('reader').hidden || $('reader').dataset.chapterId !== current.id || document.querySelector('dialog[open]')) return null;
     const context = { id: current.id, ratio: getRatio(),
+      coverProgress: window.TextviewReaderLayout?.getState().coverProgress ?? 0,
       textOffset: window.TextviewReaderLayout?.getState().textOffset ?? null };
     savePosition();
     editingReader = true;
@@ -1849,7 +1855,7 @@
       document.title = displayChapterTitle(meta, true) + ' · 호율 시리즈';
       writeState('last', meta.id);
       writeState('lastBook:' + meta.book, meta.id);
-      window.TextviewReaderLayout?.show();
+      window.TextviewReaderLayout?.show(bookModel(meta.book), readState('position:' + id, null));
       renderReaderUI();
       await frames();
       await window.TextviewReaderLayout?.reflow(savedRatio);
@@ -2649,7 +2655,8 @@
         if (typeof text !== 'string') throw new Error('누락된 본문이 있어 백업을 중단했습니다: ' + meta.name);
         return { book: meta.book, name: meta.name, text, encoding: meta.encoding,
           ...(typeof meta.originalFileName === 'string' ? { originalFileName: meta.originalFileName } : {}),
-          position: ratioOf(meta.id), bookmark: readState('bookmark:' + meta.id, null) };
+          position: ratioOf(meta.id), coverProgress: readState('position:' + meta.id, null)?.coverProgress,
+          bookmark: readState('bookmark:' + meta.id, null) };
       });
       const payload = { format: 'offline-txt-bookshelf', version: 1, exportedAt: new Date().toISOString(),
         settings, last: readState('last', null), chapters: items };
@@ -2768,7 +2775,7 @@
           addedAt: Date.now() }, item.text);
         availableBooks.add(book);
         known.add(id);
-        writeState('position:' + id, { ratio: clamp(item.position, 0, 1, 0) });
+        writeState('position:' + id, { ratio: clamp(item.position, 0, 1, 0), coverProgress: clamp(item.coverProgress, 0, 1, 0) });
         if (item.bookmark && typeof item.bookmark.ratio === 'number') {
           writeState('bookmark:' + id, { ratio: clamp(item.bookmark.ratio, 0, 1, 0) });
         }
@@ -3029,7 +3036,7 @@
   $('lineBtn').addEventListener('click', () => { void changeSettings(() => { settings.lineHeight = nextSetting([1.6, 1.8, 1.9, 2.0, 2.2], settings.lineHeight); }); });
   $('paddingBtn').addEventListener('click', () => { void changeSettings(() => { settings.padding = nextSetting([14, 18, 22, 28, 34], settings.padding); }); });
   $('themeBtn').addEventListener('click', () => { void changeSettings(() => { settings.dark = !settings.dark; }); });
-  $('topBtn').addEventListener('click', () => { if (!editingReader) { scrollToRatio(0); savePosition(); updateProgress(); } });
+  $('topBtn').addEventListener('click', () => seekReader(0, true));
   $('helpBtn').addEventListener('click', openHelp);
   $('offlineStatus').addEventListener('click', openHelp);
   $('checkOfflineBtn').addEventListener('click', async () => {
