@@ -12,8 +12,15 @@
     back: '<path d="m15 5-7 7 7 7"/>',
     next: '<path d="m9 5 7 7-7 7"/>',
     down: '<path d="m6 9 6 6 6-6"/>',
-    folder: '<path class="nas-folder-fill" d="M2.5 7.5V4.5h7l2.5 3H21.5v12.8H2.5Z" fill="currentColor"/><path class="nas-folder-tab" d="M2.5 8h19"/>',
-    file: '<path class="nas-paper-fill" d="M5 2h9l5 5v15H5Z" fill="currentColor"/><path class="nas-paper-fold" d="M14 2v5h5M8 12h8M8 15h8M8 18h5"/>',
+    folder: '<path fill="#9277bf" stroke="none" d="M1 5a2 2 0 0 1 2-2h5.5l2.8 2.5H21a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2Z"/><path stroke="#efe9ff" stroke-width="1.3" d="M3 8h18"/><rect x="1" y="8.3" width="22" height="12.7" rx="2.2" fill="#c5acee" stroke="none"/>',
+    file: '<path d="M5 1.5h9l6 6V21q0 1.5-1.5 1.5h-13Q4 22.5 4 21V3q0-1.5 1-1.5Z" stroke="none" fill="#d3d6e5"/><path d="M14 1.5v4.8q0 1.2 1.2 1.2H20Z" fill="#9095ac" stroke="none"/><path d="M7.5 11h9m-9 3h9m-9 3h5.5" stroke="#71758b" stroke-width="1.25"/>',
+    user: '<circle cx="12" cy="8" r="4"/><path d="M4.5 21a7.5 6 0 0 1 15 0"/>',
+    lock: '<rect x="4.5" y="10" width="15" height="11" rx="2.5"/><path d="M7.5 10V7a4.5 4.5 0 0 1 9 0v3M12 14.5v2"/>',
+    eye: '<path d="M2 12Q12-3 22 12 12 27 2 12Z"/><circle cx="12" cy="12" r="3.3"/>',
+    eyeOff: '<path d="M3 3l18 18M9 5.3Q16 3 22 12l-2.5 3.2M5.5 8A19 19 0 0 0 2 12q6 9 14 6.4M10 10q-2 5 4 4"/>',
+    phone: '<rect x="5" y="2" width="14" height="20" rx="3"/><path d="M9 11l2 2 4-4M11 18h2"/>',
+    home: '<path d="m3 10 9-7 9 7v10H14v-6h-4v6H3Z"/>',
+    logout: '<path d="M10 4H4v16h6m-1-8h12m-5-5 5 5-5 5"/>',
     nas: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M7 7h10M7 11h10M7 16h4"/><circle cx="16.5" cy="16.5" r=".8"/>',
     refresh: '<path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.1 8a7.5 7.5 0 0 1 12.8-3L20 8M4 16l2.1 3A7.5 7.5 0 0 0 19 16"/>',
     up: '<path d="m5 11 7-7 7 7M12 4v16"/>',
@@ -27,7 +34,7 @@
   const screen = document.createElement('main');
   screen.id = 'nasScreen';
   screen.className = 'nas-screen';
-  screen.dataset.nasUiVersion = 'nas5-ui1';
+  screen.dataset.nasUiVersion = 'nas5-ui2';
   screen.dataset.view = 'login';
   screen.hidden = true;
   screen.setAttribute('aria-label', 'NAS');
@@ -36,46 +43,75 @@
       <div class="nas-toprow">
         <button type="button" class="nas-icon-button nas-back-button" id="nasBackButton" data-nas-action="back" aria-label="뒤로">${icon('back')}</button>
         <button type="button" class="nas-select-all-button" id="nasHeaderSelectAll" data-nas-action="select-all" hidden>전체 선택</button>
-        <h1 tabindex="-1" id="nasTitle">NAS</h1>
-        <button type="button" class="nas-select-mode-pill" id="nasSelectModeToggle" data-nas-action="select" hidden>선택</button>
-        <button type="button" class="nas-selection-done" id="nasSelectionDone" data-nas-action="selection-done" aria-label="선택 완료" hidden>${icon('check')}</button>
+        <h1 id="nasTitle">
+          <span class="nas-brand">호율 시리즈</span>
+          <span id="nasLocationDock" hidden><button type="button" id="nasLocationCapsule" data-nas-action="open-location" aria-haspopup="dialog" aria-controls="nasLocationMenu" aria-expanded="false"><span id="nasLocationLabel">NAS</span>${icon('down')}</button></span>
+          <span id="nasSelectedTitle" hidden></span>
+        </h1>
+        <button type="button" class="nas-icon-button" id="nasHome" data-nas-action="home" aria-label="홈으로 돌아가기" hidden>${icon('home')}</button>
+        <button type="button" class="nas-icon-button" id="nasRefresh" data-nas-action="refresh" aria-label="폴더 새로고침" hidden>${icon('refresh')}</button>
+        <button type="button" id="nasSelectModeToggle" data-nas-action="select" hidden>선택</button>
+        <button type="button" id="nasSelectionDone" data-nas-action="selection-done" aria-label="선택 완료" hidden>완료</button>
       </div>
-      <label class="nas-search" id="nasSearch" hidden>${icon('search')}<input id="nasSearchInput" type="search" placeholder="검색" aria-label="현재 불러온 폴더와 TXT 이름 검색" autocomplete="off" enterkeyhint="search"><button type="button" class="nas-search-clear" id="nasSearchClear" data-nas-action="clear-search" aria-label="검색 지우기" hidden>${icon('close')}</button></label>
+      <div class="nas-search" id="nasSearch" hidden>${icon('search')}<input id="nasSearchInput" type="search" placeholder="폴더 및 TXT 검색" aria-label="불러온 폴더와 TXT 검색" autocomplete="off" enterkeyhint="search"><button type="button" id="nasSearchClear" data-nas-action="clear-search" aria-label="검색 지우기" hidden>${icon('close')}</button></div>
     </header>
-    <div class="nas-session" hidden><span class="nas-connection-label" id="nasConnectionLabel">연결 안 됨</span></div>
     <div class="nas-message" id="nasMessage" role="status" aria-live="polite" hidden><p id="nasMessageText"></p><button type="button" data-nas-action="shelf" id="nasMessageShelf" hidden>보관함 보기 ${icon('next')}</button></div>
     <section class="nas-login" id="nasLoginView" aria-labelledby="nasLoginTitle">
-      <h2 class="nas-wordmark" id="nasLoginTitle">호율 시리즈</h2>
+      <svg class="nas-emblem" viewBox="0 0 136 112" fill="none" aria-hidden="true">
+        <defs>
+          <linearGradient id="nasCase" x1="0" x2=".2" y1="0" y2="1"><stop stop-color="#f2e9ff"/><stop offset="1" stop-color="#ae91dd"/></linearGradient>
+          <linearGradient id="nasSpine" x1="0" x2="1"><stop stop-color="#9d75d6"/><stop offset=".36" stop-color="#e1caff"/><stop offset="1" stop-color="#ae8cde"/></linearGradient>
+        </defs>
+        <path d="M18 42q1-8 8-9-7-1-8-9-1 8-8 9 7 1 8 9Z" fill="#d7baff"/>
+        <path d="M108 31q1-6 6-7-5-1-6-7-1 6-6 7 5 1 6 7Z" fill="#f1db9c"/>
+        <circle cx="119" cy="52" r="2" fill="#b48fea"/><circle cx="29" cy="14" r="1.6" fill="#e9dafb"/>
+        <rect x="34" y="25" width="16" height="44" rx="3" fill="url(#nasSpine)"/>
+        <rect x="51" y="13" width="18" height="56" rx="3" fill="url(#nasCase)"/>
+        <path d="M37 32h10m-10 22h10m8-30h10m-10 4h10m-10 30h10" stroke="#7956a8" stroke-width="2"/>
+        <g transform="rotate(-19 91 65)"><rect x="82" y="18" width="17" height="48" rx="3" fill="#ae95de"/><path d="M85 25h11M85 54h11" stroke="#f1dfff" stroke-width="2.5"/><rect x="88" y="31" width="5" height="16" rx="1.5" fill="#6b5094"/></g>
+        <path d="M25 74l5-12h77l5 12Z" fill="#9378bc"/>
+        <rect x="24" y="68" width="88" height="31" rx="8" fill="url(#nasCase)"/>
+        <rect x="30" y="74" width="76" height="18" rx="4" fill="#39304d"/>
+        <path d="M39 83h28" stroke="#bca9db" stroke-width="3.5" stroke-linecap="round"/>
+        <circle cx="89" cy="83" r="2.5" fill="#bca9db"/><circle cx="97" cy="83" r="2.5" fill="#7ce4c0"/>
+      </svg>
+      <h2 id="nasLoginTitle">NAS 로그인</h2>
+      <p class="nas-login-note" id="nasLoginNote">로그인 후 Secure SignIn 앱에서 승인해 주세요.</p>
       <form id="nasLoginForm" autocomplete="off">
-        <div class="nas-credentials">
-          <label class="nas-visually-hidden" for="nasUsername">아이디</label><input id="nasUsername" name="username" type="text" placeholder="아이디" maxlength="256" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" required>
-          <label class="nas-visually-hidden" for="nasPassword">비밀번호</label><input id="nasPassword" name="password" type="password" placeholder="비밀번호" maxlength="1024" autocomplete="off" required>
+        <div class="nas-auth-modes" role="group" aria-label="로그인 방식">
+          <button type="button" id="nasApprovalModeButton" data-nas-auth-mode="approval" aria-pressed="true">${icon('phone')}앱 승인</button>
+          <button type="button" id="nasOtpModeButton" data-nas-auth-mode="otp" aria-pressed="false" aria-controls="nasOtpField" aria-expanded="false">${icon('key')}인증번호</button>
         </div>
-        <button type="button" class="nas-otp-toggle" id="nasOtpToggle" data-nas-action="otp" aria-controls="nasOtpField" aria-expanded="false" hidden>인증코드 입력</button>
-        <div class="nas-otp-field" id="nasOtpField" hidden><label class="nas-visually-hidden" for="nasOtp">인증코드 · 6자리</label><input id="nasOtp" name="otp" type="text" placeholder="6자리 인증번호" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" autocapitalize="none" spellcheck="false"></div>
+        <div class="nas-field">${icon('user')}<input id="nasUsername" aria-label="아이디" name="username" type="text" placeholder="아이디" maxlength="256" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" required></div>
+        <div class="nas-field">${icon('lock')}<input id="nasPassword" aria-label="비밀번호" name="password" type="password" placeholder="비밀번호" maxlength="1024" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" required><button type="button" id="nasReveal" data-nas-action="reveal" aria-label="비밀번호 표시" aria-pressed="false">${icon('eye')}</button></div>
+        <div class="nas-field" id="nasOtpField" hidden>${icon('key')}<input id="nasOtp" name="otp" type="text" aria-label="6자리 인증번호" placeholder="6자리 인증번호" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" autocapitalize="none" spellcheck="false"></div>
         <button type="submit" class="nas-primary-button" id="nasLoginButton">로그인</button>
-        <div class="nas-auth-modes" role="group" aria-label="다른 로그인 방식">
-          <button type="button" class="nas-auth-secondary" id="nasOtpModeButton" data-nas-auth-mode="otp">${icon('key')}<span>인증번호로 로그인</span></button>
-          <button type="button" class="nas-auth-secondary" id="nasApprovalModeButton" data-nas-auth-mode="approval" hidden>${icon('key')}<span>앱에서 승인</span></button>
-        </div>
       </form>
       <div class="nas-approval-panel" id="nasApprovalPanel" role="status" aria-live="polite" hidden><div class="nas-approval-card"><div class="nas-approval-topline"><span class="nas-approval-spinner" aria-hidden="true"></span><span class="nas-approval-status">승인 기다리는 중</span><time class="nas-approval-countdown" id="nasApprovalCountdown" role="timer" aria-live="off">02:00</time></div><p class="nas-approval-instruction">Secure SignIn 앱에서 승인해 주세요.</p><div class="nas-verify-number" id="nasVerifyNumber" hidden><span>승인 화면에서 이 번호를 확인해 주세요.</span><strong id="nasVerifyNumberValue"></strong></div></div><p class="nas-approval-followup">승인하면 자동으로 연결됩니다.</p><button type="button" class="nas-approval-cancel" id="nasApprovalCancel" data-nas-action="approval-cancel">취소</button></div>
-      <p class="nas-login-note nas-visually-hidden" id="nasLoginNote">로그인 후 Secure SignIn 앱에서 승인해 주세요.</p>
       <button type="button" class="nas-retry-button" data-nas-action="retry" id="nasRetry" hidden>다시 연결</button>
-      <div class="nas-login-footer" aria-hidden="true">호율 시리즈</div>
     </section>
     <section class="nas-browser" id="nasBrowserView" aria-label="NAS 폴더와 TXT 파일" hidden>
       <p id="nasTitleProgress" class="nas-title-progress" role="status" hidden></p>
       <h2 id="nasFolderTitle" class="nas-visually-hidden">공유 폴더</h2>
-      <div class="nas-list-controls" hidden><button type="button" class="nas-parent-button" data-nas-action="up" id="nasUpButton" hidden>${icon('up')}<span>상위 폴더</span></button><label class="nas-select-all" id="nasSelectAllLabel" hidden><input type="checkbox" id="nasSelectAll"><span>TXT 전체 선택</span></label><span class="nas-list-count" id="nasListCount"></span></div>
+      <div class="nas-list-controls">
+        <span class="nas-list-count" id="nasListCount"></span>
+        <label class="nas-sort"><select id="nasSort" aria-label="폴더와 파일 정렬"><option value="name">이름순</option><option value="reverse">이름 역순</option><option value="date">최신순</option><option value="size">큰 파일순</option></select>${icon('down')}</label>
+      </div>
       <p class="nas-loading" id="nasListLoading" role="status" hidden>폴더를 불러오는 중…</p><div class="nas-file-list" id="nasFileList"></div>
-      <div class="nas-empty" id="nasEmpty" hidden><p id="nasEmptyText"></p></div>
+      <div class="nas-empty" id="nasEmpty" hidden>${icon('folder')}<p id="nasEmptyText"></p></div>
       <button type="button" class="nas-more-button" data-nas-action="more" id="nasMore" hidden>더 보기 ${icon('down')}</button>
     </section>
-    <div class="nas-location-dock" id="nasLocationDock" hidden><button type="button" class="nas-location-pill" id="nasLocationCapsule" data-nas-action="open-location" aria-haspopup="dialog" aria-controls="nasLocationMenu" aria-expanded="false"><span id="nasLocationLabel">NAS</span></button></div>
-    <div class="nas-location-layer" id="nasLocationLayer" hidden><button type="button" class="nas-location-backdrop" data-nas-action="close-location" aria-label="위치 메뉴 닫기"></button><section class="nas-location-menu" id="nasLocationMenu" role="dialog" aria-modal="true" aria-labelledby="nasLocationTitle"><header class="nas-location-menu-head"><h2 id="nasLocationTitle">현재 위치</h2><button type="button" class="nas-icon-button" id="nasLocationClose" data-nas-action="close-location" aria-label="닫기">${icon('close')}</button></header><nav class="nas-breadcrumbs" id="nasBreadcrumbs" aria-label="현재 폴더 위치"></nav><button type="button" class="nas-text-button" data-nas-action="logout" id="nasLogout" hidden>로그아웃</button></section></div>
-    <div class="nas-import-dock" id="nasImportDock" hidden><button type="button" class="nas-import-capsule" id="nasImportCapsule" data-nas-action="open-import">${icon('download')}<span id="nasImportCapsuleText">보관함에 가져오기</span></button></div>
-    <div class="nas-sheet" id="nasImportSheet" hidden><button type="button" class="nas-sheet-backdrop" data-nas-action="close-import" aria-label="가져오기 창 닫기"></button>
+    <div class="nas-location-layer" id="nasLocationLayer" hidden>
+      <button type="button" class="nas-location-backdrop" data-nas-action="close-location" aria-label="위치 메뉴 닫기" tabindex="-1"></button>
+      <section class="nas-location-menu" id="nasLocationMenu" role="dialog" aria-modal="true" aria-labelledby="nasLocationTitle">
+        <div class="nas-sheet-handle"></div>
+        <header class="nas-sheet-header"><h2 id="nasLocationTitle">현재 위치</h2><span id="nasConnectionLabel"></span><button type="button" class="nas-icon-button" id="nasLocationClose" data-nas-action="close-location" aria-label="닫기">${icon('close')}</button></header>
+        <nav class="nas-breadcrumbs" id="nasBreadcrumbs" aria-label="현재 폴더 위치"></nav>
+        <button type="button" data-nas-action="logout" id="nasLogout" hidden>${icon('logout')}로그아웃</button>
+      </section>
+    </div>
+    <div class="nas-import-dock" id="nasImportDock" hidden><button type="button" class="nas-primary-button" id="nasImportCapsule" data-nas-action="open-import">${icon('download')}<span id="nasImportCapsuleText">보관함에 가져오기</span></button></div>
+    <div class="nas-sheet" id="nasImportSheet" hidden><button type="button" class="nas-sheet-backdrop" data-nas-action="close-import" aria-label="가져오기 창 닫기" tabindex="-1"></button>
     <section class="nas-download-panel" id="nasDownloadPanel" role="dialog" aria-modal="true" aria-labelledby="nasImportTitle" tabindex="-1">
       <div class="nas-sheet-handle" aria-hidden="true"></div><header class="nas-sheet-header"><h2 id="nasImportTitle">보관함에 가져오기</h2><button type="button" class="nas-icon-button" id="nasImportClose" data-nas-action="close-import" aria-label="닫기">${icon('close')}</button></header>
       <div class="nas-book-label"><label for="nasBookName">책 이름</label><span id="nasSelectionCount">선택한 TXT 없음</span></div>
@@ -116,6 +152,8 @@
   let approvalCancelPromise = null;
   let lastApprovalDiagnostic = null;
   let selectionMode = false;
+  let allSelected = false;
+  let sortMode = 'name';
   let searchQuery = '';
   let importSheetOpen = false;
   let importReturnFocus = null;
@@ -205,7 +243,13 @@
     }, 0);
   }
 
+  function revealPassword(show) {
+    $('nasPassword').type = show ? 'text' : 'password';
+    $('nasReveal').setAttribute('aria-pressed', String(show));
+    $('nasReveal').innerHTML = icon(show ? 'eyeOff' : 'eye');
+  }
   function clearSecrets(clearUsername = false) {
+    revealPassword(false);
     $('nasPassword').value = '';
     $('nasOtp').value = '';
     if (clearUsername) $('nasUsername').value = '';
@@ -484,19 +528,19 @@
 
   function setOtpOpen(open) {
     $('nasOtpField').hidden = !open;
-    $('nasOtpToggle').setAttribute('aria-expanded', String(open));
-    $('nasOtpToggle').classList.toggle('is-open', open);
+    $('nasOtpModeButton').setAttribute('aria-expanded', String(open));
     $('nasOtp').required = open && otpRequired;
     if (!open) $('nasOtp').value = '';
   }
 
   function setAuthMode(mode) {
+    revealPassword(false);
     authMode = mode === 'otp' ? 'otp' : 'approval';
     otpRequired = false;
     setOtpOpen(authMode === 'otp');
     $('nasLoginNote').textContent = authMode === 'approval'
       ? '로그인 후 Secure SignIn 앱에서 승인해 주세요.'
-      : 'Secure SignIn의 6자리 인증코드를 입력할 수 있습니다.';
+      : 'Secure SignIn 앱의 6자리 인증번호를 입력해 주세요.';
     updateControls();
   }
 
@@ -593,6 +637,7 @@
     if (busy || !visible) return;
     if (!$('nasUsername').value.trim() || !$('nasPassword').value) { message('계정과 비밀번호를 입력해 주세요.', 'error'); return; }
     if (authMode === 'otp' && (otpRequired || $('nasOtp').value) && !/^[0-9]{6}$/.test($('nasOtp').value)) { setOtpOpen(true); message('6자리 인증코드를 입력해 주세요.', 'error'); $('nasOtp').focus(); return; }
+    revealPassword(false);
     const loginMode = authMode;
     const loginParams = { username: $('nasUsername').value.trim(), password: $('nasPassword').value };
     if (loginMode === 'approval') loginParams.authMode = 'approval';
@@ -780,7 +825,13 @@
   }
 
   function sortEntries(values) {
-    return [...values].sort((a, b) => Number(Boolean(b.isDir)) - Number(Boolean(a.isDir)) || collator.compare(a.name, b.name));
+    return [...values].sort((a, b) => {
+      if (!!a.isDir !== !!b.isDir) return a.isDir ? -1 : 1;
+      const byName = collator.compare(a.name, b.name);
+      if (sortMode === 'date') return (b.modifiedAt || 0) - (a.modifiedAt || 0) || byName;
+      if (sortMode === 'size' && !a.isDir) return (b.size || 0) - (a.size || 0) || byName;
+      return sortMode === 'reverse' ? -byName : byName;
+    });
   }
 
   function cancelListOperation(showMessage = true) {
@@ -1301,13 +1352,13 @@
     return entries.filter(entry => !query || entry.name.toLocaleLowerCase().includes(query));
   }
   function entryMeta(entry) {
-    if (entry.isDir) return '폴더';
     let modified = '';
     if (Number.isFinite(entry.modifiedAt) && entry.modifiedAt > 0) {
       const date = new Date(entry.modifiedAt);
       const yesterday = new Date(); yesterday.setDate(yesterday.getDate() - 1);
       modified = date.toDateString() === new Date().toDateString() ? '오늘' : date.toDateString() === yesterday.toDateString() ? '어제' : `${date.getMonth() + 1}.${date.getDate()}`;
     }
+    if (entry.isDir) return modified;
     return (modified ? modified + ' · ' : '') + displaySize(entry.size) + (eligible(entry) ? '' : ' · 32 MB 초과');
   }
   function syncImportSheet() {
@@ -1318,9 +1369,9 @@
     screen.classList.toggle('is-location-open', locationMenuOpen);
     document.body.classList.toggle('nas-sheet-open', visible && (importSheetOpen || locationMenuOpen));
     $('nasBrowserView').inert = importSheetOpen || locationMenuOpen;
+    $('nasMessage').inert = importSheetOpen || locationMenuOpen;
     screen.querySelector('.nas-header').inert = importSheetOpen || locationMenuOpen;
-    $('nasImportDock').hidden = !authenticated || !selected.size || importSheetOpen;
-    $('nasLocationDock').hidden = !authenticated || !!selected.size || importSheetOpen || locationMenuOpen;
+    $('nasImportDock').hidden = !authenticated || !selected.size || importSheetOpen || locationMenuOpen;
   }
   function openImportSheet() {
     if (busy || !authenticated || !ready || !selected.size) return;
@@ -1338,7 +1389,7 @@
     importReturnFocus = null;
   }
   function openLocationMenu() {
-    if (busy || !authenticated || selected.size || importSheetOpen) return;
+    if (busy || !authenticated || selectionMode || importSheetOpen) return;
     locationReturnFocus = document.activeElement;
     locationMenuOpen = true;
     syncImportSheet();
@@ -1408,8 +1459,9 @@
     let accumulated = '';
     const parts = [{ name: 'NAS', path: '/' }, ...currentPath.split('/').filter(Boolean).map(name => { accumulated += '/' + name; return { name, path: accumulated }; })];
     parts.forEach((part, index) => {
-      if (index) { const separator = element('span', 'nas-breadcrumb-separator', '/'); separator.setAttribute('aria-hidden', 'true'); breadcrumbs.push(separator); }
-      const crumb = element('button', 'nas-breadcrumb', part.name);
+      const crumb = element('button', 'nas-breadcrumb');
+      crumb.innerHTML = icon(index ? 'folder' : 'nas');
+      crumb.appendChild(element('span', '', part.name));
       crumb.type = 'button';
       crumb.dataset.nasPath = part.path;
       if (index === parts.length - 1) crumb.setAttribute('aria-current', 'location');
@@ -1429,25 +1481,26 @@
         input.disabled = !!busy || !eligible(entry); input.setAttribute('aria-label', entry.name + ' 선택');
         const circle = element('span', 'nas-check-circle'); circle.setAttribute('aria-hidden', 'true'); circle.innerHTML = icon('check');
         check.append(input, circle); row.appendChild(check);
-      } else { const spacer = element('span', 'nas-file-arrow'); spacer.setAttribute('aria-hidden', 'true'); row.appendChild(spacer); }
+      }
       const art = element('span', 'nas-file-icon');
       art.innerHTML = icon(entry.isDir ? 'folder' : 'file');
       const copy = element('span', 'nas-file-copy');
       copy.appendChild(element('span', 'nas-file-name', entry.name));
-      copy.appendChild(element('span', 'nas-file-meta', entryMeta(entry)));
+      const meta = entryMeta(entry);
+      if (meta) copy.appendChild(element('span', 'nas-file-meta', meta));
       row.append(art, copy);
       row.classList.toggle('is-unavailable', !entry.isDir && !eligible(entry));
       row.classList.toggle('is-selected', selected.has(entry.path));
       return row;
     });
     $('nasFileList').replaceChildren(...rows);
-    $('nasUpButton').hidden = currentPath === '/';
-    const selectable = shown.filter(eligible);
-    $('nasSelectAllLabel').hidden = !selectable.length;
-    const fileCount = entries.filter(entry => !entry.isDir).length;
-    $('nasListCount').textContent = entries.length ? (fileCount ? `TXT ${fileCount}개` : `폴더 ${entries.length}개`) : '';
+    const files = shown.filter(entry => !entry.isDir).length;
+    const folders = shown.length - files;
+    const counts = [folders && `폴더 ${folders}개`, files && `TXT ${files}개`].filter(Boolean);
+    $('nasListCount').textContent = searchQuery.trim() ? `검색 결과 ${shown.length}개`
+      : (nextOffset < total ? '불러온 ' : '') + (counts.join(' · ') || '항목 없음');
     $('nasEmpty').hidden = !!shown.length || busy === 'list';
-    $('nasEmptyText').textContent = searchQuery.trim() ? '검색한 폴더나 TXT가 없습니다.' : currentPath === '/' ? '접근할 수 있는 공유 폴더가 없습니다.' : '이 폴더에 TXT 파일이 없습니다.';
+    $('nasEmptyText').textContent = searchQuery.trim() ? '검색 결과가 없습니다.' : currentPath === '/' ? '접근할 수 있는 공유 폴더가 없습니다.' : '이 폴더에 TXT 파일이 없습니다.';
     $('nasMore').hidden = nextOffset >= total;
     updateControls();
   }
@@ -1458,27 +1511,30 @@
     const entryByPath = new Map(entries.map(entry => [entry.path, entry]));
     $('nasLoginButton').disabled = locked;
     $('nasLoginButton').textContent = busy === 'login' ? '로그인 중…' : busy === 'connect' ? '연결 중…' : busy === 'approval-cancel' ? '요청 종료 중…' : '로그인';
-    ['nasUsername', 'nasPassword', 'nasOtp', 'nasOtpToggle', 'nasRetry'].forEach(id => { $(id).disabled = locked; });
-    $('nasOtpToggle').hidden = true;
+    ['nasUsername', 'nasPassword', 'nasOtp', 'nasRetry'].forEach(id => { $(id).disabled = locked; });
+    $('nasReveal').disabled = locked;
+    $('nasSort').disabled = locked;
     screen.querySelectorAll('[data-nas-auth-mode]').forEach(button => {
       const checked = button.dataset.nasAuthMode === authMode;
       button.disabled = locked;
-      button.hidden = checked;
-      button.tabIndex = checked ? -1 : 0;
+      button.setAttribute('aria-pressed', String(checked));
     });
     $('nasApprovalCancel').disabled = !approvalPending;
     $('nasLogout').disabled = locked && !selectingAll;
     $('nasBookName').disabled = locked;
     $('nasDownloadButton').disabled = !ready || !authenticated || locked || !selected.size || !$('nasBookName').value.trim();
     $('nasDownloadButton').querySelector('span').textContent = busy === 'download' ? '가져오는 중…' : '보관함에 추가';
-    $('nasSelectionCount').textContent = selected.size ? `TXT ${selected.size}개 선택` : '선택한 TXT 없음';
-    $('nasImportCapsuleText').textContent = `${selected.size}개 서재에 가져오기`;
+    const bytes = [...selected.values()].reduce((sum, item) => sum + (Number(item.size) || 0), 0);
+    $('nasSelectionCount').textContent = `TXT ${selected.size}개` + (bytes ? ' · ' + displaySize(bytes) : '');
+    $('nasImportCapsuleText').textContent = `${selected.size}개 보관함에 가져오기`;
     $('nasImportCapsule').disabled = !ready || locked || !selected.size;
     $('nasLocationCapsule').disabled = locked;
     $('nasLocationClose').disabled = locked;
     screen.querySelector('.nas-location-backdrop').disabled = locked;
     $('nasLocationLabel').textContent = currentPath === '/' ? 'NAS' : basename(currentPath);
+    $('nasBackButton').setAttribute('aria-label', authenticated && currentPath !== '/' && !comicContext ? '상위 폴더' : '뒤로');
     $('nasBackButton').disabled = busy === 'download';
+    $('nasHome').disabled = busy === 'download';
     $('nasSelectModeToggle').disabled = locked || (!entries.some(eligible) && nextOffset >= total);
     $('nasSelectionDone').disabled = locked;
     $('nasImportClose').disabled = locked;
@@ -1486,7 +1542,8 @@
     $('nasSearchInput').disabled = busy === 'download' || selectingAll;
     $('nasSearchClear').hidden = !searchQuery;
     $('nasSearchClear').disabled = busy === 'download' || selectingAll;
-    $('nasTitle').textContent = selectionMode ? `${selected.size}개의 항목` : currentPath === '/' ? 'NAS' : basename(currentPath);
+    $('nasSelectedTitle').textContent = `${selected.size}개 선택`;
+    $('nasLocationCapsule').setAttribute('aria-label', $('nasLocationLabel').textContent + ' · 위치 및 연결 메뉴');
     screen.querySelectorAll('[data-nas-path], [data-nas-action="refresh"], [data-nas-action="up"]').forEach(button => { button.disabled = locked && !selectingAll; });
     $('nasMore').disabled = locked;
     screen.querySelectorAll('[data-nas-action="select-file"]').forEach(button => {
@@ -1501,19 +1558,17 @@
     });
     const available = filteredEntries().filter(eligible);
     const selectedVisible = available.filter(entry => selected.has(entry.path)).length;
-    $('nasSelectAll').checked = !!available.length && selectedVisible === available.length && nextOffset >= total;
-    $('nasSelectAll').indeterminate = selectedVisible > 0 && (selectedVisible < available.length || nextOffset < total);
-    $('nasSelectAll').disabled = locked;
+    allSelected = !!available.length && selectedVisible === available.length && nextOffset >= total;
     $('nasHeaderSelectAll').disabled = !selectingAll && (locked || (!available.length && nextOffset >= total));
-    $('nasHeaderSelectAll').textContent = selectingAll ? '선택 취소' : $('nasSelectAll').checked ? '선택 해제' : '전체 선택';
+    $('nasHeaderSelectAll').textContent = selectingAll ? '선택 취소' : allSelected ? '선택 해제' : '전체 선택';
     $('nasMore').textContent = busy === 'list' ? '불러오는 중…' : '더 보기';
     $('nasEmpty').hidden = !!filteredEntries().length || busy === 'list' || selectingAll;
     $('nasBrowserView').setAttribute('aria-busy', String(busy === 'list' || selectingAll));
     $('nasListLoading').hidden = busy !== 'list' && !selectingAll;
     if (!selectingAll) $('nasListLoading').textContent = '폴더를 불러오는 중…';
     $('nasCancel').disabled = importInProgress;
-    $('nasImportDock').hidden = !authenticated || !selected.size || importSheetOpen;
-    $('nasLocationDock').hidden = !authenticated || !!selected.size || importSheetOpen || locationMenuOpen;
+    $('nasImportDock').hidden = !authenticated || !selected.size || importSheetOpen || locationMenuOpen;
+    $('nasLocationDock').hidden = !authenticated || selectionMode;
   }
 
   function updateView() {
@@ -1533,7 +1588,11 @@
     $('nasHeaderSelectAll').hidden = !authenticated || !selectionMode;
     $('nasSelectModeToggle').hidden = !authenticated || selectionMode;
     $('nasSelectionDone').hidden = !authenticated || !selectionMode;
-    $('nasTitle').hidden = !authenticated;
+    $('nasHome').hidden = !authenticated || selectionMode || currentPath === '/';
+    $('nasRefresh').hidden = !authenticated || selectionMode;
+    $('nasSelectedTitle').hidden = !authenticated || !selectionMode;
+    $('nasLoginTitle').textContent = approvalPending ? '로그인 승인' : 'NAS 로그인';
+    if (!authenticated && !approvalPending && authMode === 'otp' && $('nasOtpField').hidden) setOtpOpen(true);
     $('nasSearch').hidden = !authenticated;
     $('nasLogout').hidden = !authenticated;
     $('nasLoginForm').hidden = approvalPending;
@@ -1542,7 +1601,7 @@
     $('nasConnectionLabel').textContent = approvalPending ? '승인 대기' : busy === 'connect' || busy === 'login' ? '연결 중' : authenticated ? '연결됨' : '연결 안 됨';
     $('nasConnectionLabel').classList.toggle('is-connected', authenticated);
     syncImportSheet();
-    if (visible) { const color = document.querySelector('meta[name="theme-color"]'); if (color) color.content = authenticated ? '#000000' : '#38383a'; }
+    if (visible) { const color = document.querySelector('meta[name="theme-color"]'); if (color) color.content = authenticated ? '#08090b' : '#111214'; }
     if (approvalPending && visible) {
       updateApprovalCountdown();
       if (!approvalCountdownTimer) approvalCountdownTimer = setInterval(updateApprovalCountdown, 1000);
@@ -1688,7 +1747,7 @@
     document.body.classList.add('nas-visible');
     const color = document.querySelector('meta[name="theme-color"]');
     previousThemeColor = color?.content || null;
-    if (color) color.content = '#08090b';
+    if (color) color.content = authenticated ? '#08090b' : '#111214';
     window.scrollTo(0, savedScroll);
     updateView();
     void connect();
@@ -1739,7 +1798,11 @@
   $('nasOtp').addEventListener('input', event => { event.target.value = event.target.value.replace(/[^0-9]/g, '').slice(0, 6); });
   $('nasBookName').addEventListener('input', updateControls);
   $('nasSearchInput').addEventListener('input', event => { if (busy === 'select-all') cancelListOperation(false); searchQuery = event.target.value; renderDirectory(); });
-  $('nasSelectAll').addEventListener('change', event => { void toggleSelectAll(event.target.checked); });
+  $('nasSort').addEventListener('change', event => {
+    sortMode = event.target.value;
+    entries = sortEntries(entries);
+    renderDirectory();
+  });
   screen.addEventListener('change', event => {
     const input = event.target.closest('[data-nas-file]');
     if (!input || busy) return;
@@ -1752,13 +1815,16 @@
   screen.addEventListener('click', event => {
     const button = event.target.closest('button');
     if (!button || !screen.contains(button) || button.disabled) return;
-    if (button.dataset.nasAuthMode) { if (!busy) setAuthMode(button.dataset.nasAuthMode); return; }
+    if (button.dataset.nasAuthMode) {
+      if (!busy && button.dataset.nasAuthMode !== authMode) setAuthMode(button.dataset.nasAuthMode);
+      return;
+    }
     if (button.dataset.nasPath) { if (locationMenuOpen) closeLocationMenu(); void loadDirectory(button.dataset.nasPath); return; }
     switch (button.dataset.nasAction) {
       case 'back': if (!comicContext && authenticated && currentPath !== '/') void loadDirectory(parentPath(currentPath)); else runAction('showHome'); break;
       case 'home': runAction('showHome'); break;
       case 'shelf': runAction('showShelf'); break;
-      case 'otp': setOtpOpen($('nasOtpField').hidden); if (!$('nasOtpField').hidden) $('nasOtp').focus(); break;
+      case 'reveal': revealPassword($('nasPassword').type === 'password'); break;
       case 'retry': void connect(); break;
       case 'refresh': void loadDirectory(currentPath); break;
       case 'up': void loadDirectory(parentPath(currentPath)); break;
@@ -1770,7 +1836,7 @@
         selectionMode = true; selected.set(entry.path, entry); renderDirectory(); updateView(); break;
       }
       case 'selection-done': if (!busy) { selectionMode = false; renderDirectory(); updateView(); } break;
-      case 'select-all': if (busy === 'select-all') cancelListOperation(); else void toggleSelectAll(!$('nasSelectAll').checked); break;
+      case 'select-all': if (busy === 'select-all') cancelListOperation(); else void toggleSelectAll(!allSelected); break;
       case 'clear-search': searchQuery = ''; $('nasSearchInput').value = ''; renderDirectory(); $('nasSearchInput').focus(); break;
       case 'open-import': openImportSheet(); break;
       case 'close-import': closeImportSheet(); break;
@@ -1786,7 +1852,7 @@
     if (busy || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
     event.preventDefault();
     setAuthMode(authMode === 'approval' ? 'otp' : 'approval');
-    screen.querySelector('[data-nas-auth-mode]:not([hidden])')?.focus();
+    screen.querySelector('[data-nas-auth-mode][aria-pressed="true"]')?.focus();
   });
   screen.addEventListener('keydown', event => {
     if (event.key === 'Escape' && (busy === 'select-all' || busy === 'list')) { cancelListOperation(); event.preventDefault(); return; }
@@ -1810,6 +1876,7 @@
     }
   });
   document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden' && $('nasPassword').type === 'text') revealPassword(false);
     if (document.visibilityState === 'visible' && visible && approvalPending) approvalWake?.();
   });
   renderDirectory();
